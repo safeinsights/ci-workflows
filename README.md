@@ -355,7 +355,7 @@ other cards moved them too.
 |---|---|---|
 | `project-key` | `OTTER` | Jira project key to look for |
 
-Skipped: drafts (until ready for review), PRs from forks and PRs opened by bots, which get no secrets.
+Skipped: closed and merged PRs, drafts (until ready for review), PRs from forks and PRs opened by bots, which get no secrets.
 
 ### Setting up a caller
 
@@ -370,7 +370,7 @@ on:
 permissions: {}
 jobs:
   jira:
-    uses: safeinsights/ci-workflows/.github/workflows/jira-ready-pr.yaml@<commit sha> # v4.2.0
+    uses: safeinsights/ci-workflows/.github/workflows/jira-ready-pr.yaml@<commit sha> # v4.2.1
     secrets:
       JIRA_READY_PR_WEBHOOK_URL: ${{ secrets.JIRA_READY_PR_WEBHOOK_URL }}
       JIRA_READY_PR_WEBHOOK_SECRET: ${{ secrets.JIRA_READY_PR_WEBHOOK_SECRET }}
