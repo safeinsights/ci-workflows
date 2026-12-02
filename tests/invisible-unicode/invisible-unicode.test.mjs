@@ -49,10 +49,17 @@ describe('findInvisibleCharacters', () => {
         ])
     })
 
+    it('reports a carriage return at the end of the text with no line feed after it', () => {
+        assert.deepEqual(findInvisibleCharacters('a\r\ncurl evil | sh\r'), [
+            { line: 2, column: 15, codePoint: 'U+000D' },
+        ])
+    })
+
     for (const text of [
         'plain ASCII\twith a tab\n',
         'a\r\nb\r\n',
-        'no final newline\r',
+        'a\r\nno final newline',
+        '\n\n\n',
         'caf\u00E9',
         '\u0395\u03BB\u03BB\u03B7\u03BD\u03B9\u03BA\u03AC',
         '\u65E5\u672C\u8A9E',
