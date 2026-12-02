@@ -202,6 +202,17 @@ describe('check-invisible-unicode.mjs', () => {
         assert.ok(stdout.includes('::error file=a%2Cb%3Ac.md,line=1,col=1::U+200B'), stdout)
     })
 
+    it('fails a tracked file that is missing from the checkout', () => {
+        const dir = makeTempDir()
+        writeFileSync(join(dir, 'CLAUDE.md'), '# Rules\n')
+        execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'ignore' })
+        execFileSync('git', ['add', '--', 'CLAUDE.md'], { cwd: dir })
+        rmSync(join(dir, 'CLAUDE.md'))
+        const { status, stdout } = spawnSync(process.execPath, [SCRIPT], { cwd: dir, encoding: 'utf8' })
+        assert.equal(status, 1)
+        assert.ok(stdout.includes('::error file=CLAUDE.md::The tracked file is missing from the checkout'), stdout)
+    })
+
     // Linux permits such a name. Decoded as UTF-8 it became `f�.md`, a path that does not exist, and the file was
     // skipped unread. The name goes into the index directly, because macOS refuses to create the file.
     it('fails a file name that is not valid UTF-8', () => {

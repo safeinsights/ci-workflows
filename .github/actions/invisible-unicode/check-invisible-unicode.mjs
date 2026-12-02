@@ -60,15 +60,24 @@ for (const name of files) {
         report(`${annotation}::The file name contains ${codePoint}. Rename the file.`)
     }
     const stats = lstatSync(file, { throwIfNoEntry: false })
+    // A fresh checkout has every tracked file. A missing one means the check would read a path other than the one git
+    // tracks, so it must not pass unread.
+    if (!stats) {
+        report(
+            `${annotation}::The tracked file is missing from the checkout, so it cannot be checked for invisible ` +
+                'characters. Check out every file (no sparse checkout), or restore or delete the file in git.',
+        )
+        continue
+    }
     // GitHub shows a symlink's target as its content. Following the link would scan a file that may not be tracked.
-    if (stats?.isSymbolicLink()) {
+    if (stats.isSymbolicLink()) {
         for (const codePoint of findInvisibleInName(readlinkSync(file))) {
             report(`${annotation}::The symlink target contains ${codePoint}. Change the target.`)
         }
         continue
     }
-    // git also lists files deleted but not yet staged, and submodules.
-    if (!stats?.isFile() || BINARY_EXTENSIONS.has(extname(file).toLowerCase())) {
+    // git also lists submodules.
+    if (!stats.isFile() || BINARY_EXTENSIONS.has(extname(file).toLowerCase())) {
         continue
     }
     let text
