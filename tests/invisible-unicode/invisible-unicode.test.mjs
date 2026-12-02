@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -82,6 +83,16 @@ describe('findInvisibleCharacters', () => {
 
     it('counts an astral character before a finding as one column', () => {
         assert.deepEqual(findInvisibleCharacters('\u{1F418}\u202E'), [{ line: 1, column: 2, codePoint: 'U+202E' }])
+    })
+
+    // Counting each column from the start of the line took about 12 s here, and the time grows with the square of
+    // the line length.
+    it('reports a line full of findings in linear time', () => {
+        const start = performance.now()
+        const findings = findInvisibleCharacters('\u{1F418}\u200B'.repeat(50000))
+        assert.ok(performance.now() - start < 1000, `took ${performance.now() - start} ms`)
+        assert.equal(findings.length, 50000)
+        assert.deepEqual(findings.at(-1), { line: 1, column: 100000, codePoint: 'U+200B' })
     })
 
     it('reports every finding on a line in order', () => {
@@ -213,7 +224,7 @@ describe('check-invisible-unicode.mjs', () => {
         assert.ok(stdout.includes('::error file=CLAUDE.md::The tracked file is missing from the checkout'), stdout)
     })
 
-    // Linux permits such a name. Decoded as UTF-8 it became `f�.md`, a path that does not exist, and the file was
+    // Linux permits such a name. Decoded as UTF-8 it became `f\uFFFD.md`, a path that does not exist, and the file was
     // skipped unread. The name goes into the index directly, because macOS refuses to create the file.
     it('fails a file name that is not valid UTF-8', () => {
         const dir = makeTempDir()
@@ -227,7 +238,7 @@ describe('check-invisible-unicode.mjs', () => {
         })
         const { status, stdout } = spawnSync(process.execPath, [SCRIPT], { cwd: dir, encoding: 'utf8' })
         assert.equal(status, 1)
-        assert.ok(stdout.includes('::error file=f�.md::The file name is not valid UTF-8'), stdout)
+        assert.ok(stdout.includes('::error file=f\uFFFD.md::The file name is not valid UTF-8'), stdout)
     })
 
     // A tool error must fail the step, unlike `git grep` exit 128 inside a shell `if`.

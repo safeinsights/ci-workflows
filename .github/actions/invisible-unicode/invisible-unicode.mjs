@@ -9,13 +9,16 @@ const toCodePoint = (char) => `U+${char.codePointAt(0).toString(16).toUpperCase(
 
 export function findInvisibleCharacters(text) {
     // Each line keeps its LF, so a CR is exempt only when an LF follows it.
-    return text.split(/(?<=\n)/).flatMap((line, index) =>
-        Array.from(line.matchAll(INVISIBLE), (match) => ({
-            line: index + 1,
-            column: Array.from(line.slice(0, match.index)).length + 1,
-            codePoint: toCodePoint(match[0]),
-        })),
-    )
+    return text.split(/(?<=\n)/).flatMap((line, index) => {
+        // Counts code points from the previous finding only, so a line full of findings stays linear.
+        let column = 1
+        let counted = 0
+        return Array.from(line.matchAll(INVISIBLE), (match) => {
+            column += Array.from(line.slice(counted, match.index)).length
+            counted = match.index
+            return { line: index + 1, column, codePoint: toCodePoint(match[0]) }
+        })
+    })
 }
 
 export function findInvisibleInName(name) {
