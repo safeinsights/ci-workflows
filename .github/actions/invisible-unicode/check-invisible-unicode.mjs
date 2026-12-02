@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { extname } from 'node:path'
@@ -29,9 +30,12 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const escapeProperty = (value) =>
     value.replace(/[%\r\n:,]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
 
-const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+// Names as bytes: a UTF-8 decode would turn an invalid byte into U+FFFD, and the mangled path would then not exist,
+// so the file would be skipped unread. latin1 maps each byte to one character and back.
+const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'latin1', maxBuffer: 64 * 1024 * 1024 })
     .split('\0')
     .filter(Boolean)
+    .map((name) => Buffer.from(name, 'latin1'))
 
 let found = 0
 const report = (message) => {
@@ -39,7 +43,17 @@ const report = (message) => {
     process.stdout.write(`${message}\n`)
 }
 
-for (const file of files) {
+for (const name of files) {
+    let file
+    try {
+        file = utf8.decode(name)
+    } catch {
+        report(
+            `::error file=${escapeProperty(new TextDecoder().decode(name))}::The file name is not valid UTF-8, ` +
+                'so the file cannot be checked for invisible characters. Rename the file.',
+        )
+        continue
+    }
     const annotation = `::error file=${escapeProperty(file)}`
     // A bidi control in a name can disguise its extension, e.g. `rules<U+202E>dm.png` displays as `rulesgnp.md`.
     for (const codePoint of findInvisibleInName(file)) {

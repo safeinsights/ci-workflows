@@ -393,6 +393,7 @@ characters, U+2028, U+2029 and U+2800. Each finding is an error annotation with 
 
 - Tab and a CRLF line ending are permitted in file contents. File names permit no control character.
 - A file that is not valid UTF-8 fails, because UTF-16 or Latin-1 text would hide its controls.
+  A file name that is not valid UTF-8 fails too, because the file could not be found and read.
 - A symlink is not followed. Its target text is checked instead.
 - Files with a known binary extension (`BINARY_EXTENSIONS` in
   [`check-invisible-unicode.mjs`](.github/actions/invisible-unicode/check-invisible-unicode.mjs))

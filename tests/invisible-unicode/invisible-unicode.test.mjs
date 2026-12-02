@@ -202,6 +202,23 @@ describe('check-invisible-unicode.mjs', () => {
         assert.ok(stdout.includes('::error file=a%2Cb%3Ac.md,line=1,col=1::U+200B'), stdout)
     })
 
+    // Linux permits such a name. Decoded as UTF-8 it became `f�.md`, a path that does not exist, and the file was
+    // skipped unread. The name goes into the index directly, because macOS refuses to create the file.
+    it('fails a file name that is not valid UTF-8', () => {
+        const dir = makeTempDir()
+        execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'ignore' })
+        const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: '\u202E' })
+            .toString()
+            .trim()
+        execFileSync('git', ['update-index', '-z', '--index-info'], {
+            cwd: dir,
+            input: Buffer.concat([Buffer.from(`100644 ${blob}\tf`), Buffer.from([0xff]), Buffer.from('.md\0')]),
+        })
+        const { status, stdout } = spawnSync(process.execPath, [SCRIPT], { cwd: dir, encoding: 'utf8' })
+        assert.equal(status, 1)
+        assert.ok(stdout.includes('::error file=f�.md::The file name is not valid UTF-8'), stdout)
+    })
+
     // A tool error must fail the step, unlike `git grep` exit 128 inside a shell `if`.
     it('fails when the folder is not a git repository', () => {
         const dir = makeTempDir()
