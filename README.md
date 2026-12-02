@@ -12,6 +12,12 @@ Shared GitHub Actions workflows for SafeInsights repos. They replace the Jenkins
 | [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) and keeps one review comment current; skips drafts, bots and PRs from forks |
 | [`jira-ready-pr.yaml`](.github/workflows/jira-ready-pr.yaml) | Sends the Jira card keys of a ready (non-draft) PR to a Jira Automation webhook, which moves the cards to Code Review |
 
+One composite action is meant for callers too:
+
+| Action | What it does |
+|---|---|
+| [`invisible-unicode`](.github/actions/invisible-unicode) | Fails on invisible and bidirectional Unicode characters in the contents and names of every tracked file |
+
 ## Access
 
 This repo is **public** so that the org's public repos (e.g. management-app) can call
@@ -271,7 +277,8 @@ jobs:
 
 `self-test.yaml` runs on every PR. It runs actionlint, tests the bundled Semgrep rules against
 their fixtures (`semgrep scan --test`), scans this repo with `semgrep.yaml` and `trivy-fs.yaml`, and
-builds and scans `tests/fixtures/hello` through `harbor-image.yaml` without pushing. Pushing and
+builds and scans `tests/fixtures/hello` through `harbor-image.yaml` without pushing. It also runs
+the `invisible-unicode` action on this repo and its `node:test` tests. Pushing and
 signing only happen on a caller's `main`, so the first such run is the real test of a change to
 those steps. Locally: `actionlint` from the repo root.
 
@@ -374,4 +381,32 @@ jobs:
     secrets:
       JIRA_READY_PR_WEBHOOK_URL: ${{ secrets.JIRA_READY_PR_WEBHOOK_URL }}
       JIRA_READY_PR_WEBHOOK_SECRET: ${{ secrets.JIRA_READY_PR_WEBHOOK_SECRET }}
+```
+
+## `invisible-unicode` action
+
+Checks the contents and the names of every git-tracked file in the checked-out repo for invisible
+and bidirectional Unicode characters (Trojan Source, CVE-2021-42574, and hidden instructions to AI
+agents). It finds characters by Unicode property, not by a fixed range: format characters (bidi
+controls, zero width, tags), default-ignorable code points (variation selectors), control
+characters, U+2028, U+2029 and U+2800. Each finding is an error annotation with its line and column.
+
+- Tab and a CRLF line ending are permitted in file contents. File names permit no control character.
+- A file that is not valid UTF-8 fails, because UTF-16 or Latin-1 text would hide its controls.
+  A file name that is not valid UTF-8 fails too, because the file could not be found and read.
+- A tracked file that is missing from the checkout fails, so a sparse checkout does not work.
+- A symlink is not followed. Its target text is checked instead.
+- Files with a known binary extension (`BINARY_EXTENSIONS` in
+  [`check-invisible-unicode.mjs`](.github/actions/invisible-unicode/check-invisible-unicode.mjs))
+  are skipped. To skip a new binary type, add its extension there.
+- Any error, such as `git` failing or no git repo, fails the step.
+
+It runs on the runner's own `node` with no dependencies. Run it right after `actions/checkout`,
+before `pnpm install`, so no install script of the code under test runs first. The tests are in
+`tests/invisible-unicode`; locally: `node --test tests/invisible-unicode/invisible-unicode.test.mjs`.
+
+```yaml
+steps:
+  - uses: actions/checkout@<commit sha> # v7.0.1
+  - uses: safeinsights/ci-workflows/.github/actions/invisible-unicode@<commit sha> # v4.3.0
 ```

@@ -26,6 +26,18 @@ jobs:
   trivy-fs:
     uses: ./.github/workflows/trivy-fs.yaml
 
+  invisible-unicode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Also checks this repo, so the test file must write its inputs as escape sequences.
+      - uses: ./.github/actions/invisible-unicode
+      - name: Test the matcher and the CLI
+        run: node --test tests/invisible-unicode/invisible-unicode.test.mjs
+
   semgrep-rules:
     runs-on: ubuntu-latest
     timeout-minutes: 10

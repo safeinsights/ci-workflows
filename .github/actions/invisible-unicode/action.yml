@@ -1,0 +1,13 @@
+name: Invisible Unicode check
+description: >-
+  Fails on invisible and bidirectional Unicode characters (Trojan Source, CVE-2021-42574) in the
+  contents and names of every git-tracked file of the checked-out repo, and annotates each finding.
+
+runs:
+  using: composite
+  steps:
+    # The runner's own node and no dependencies, so a caller can run this before setup-node and before
+    # any install script of the code under test.
+    - name: Check for invisible Unicode characters
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/check-invisible-unicode.mjs"
