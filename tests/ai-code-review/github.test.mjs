@@ -22,6 +22,13 @@ describe('createGitHub', () => {
         assert.equal(calls[0].init.headers.authorization, 'Bearer t0k')
     })
 
+    it('reads the compare status of two commits', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: { status: 'diverged', files: [] } }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal(await gh.compareStatus('b1', 'h1'), 'diverged')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/compare/b1...h1?per_page=1')
+    })
+
     it('throws GitHubError with the status for a failed diff', async () => {
         const { fetchImpl } = fakeFetch([{ status: 404, body: 'nope' }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })

@@ -23,6 +23,13 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             return res.text()
         },
 
+        // 'ahead' when head is a descendant of base; 'diverged' after a rebase or force-push.
+        async compareStatus(base, head) {
+            const res = await request(`/repos/${repo}/compare/${base}...${head}?per_page=1`)
+            if (!res.ok) await fail(res, `Compare ${base}...${head}`)
+            return (await res.json()).status
+        },
+
         async listReviews(pr) {
             const all = []
             for (let page = 1; ; page++) {

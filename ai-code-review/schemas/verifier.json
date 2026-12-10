@@ -8,9 +8,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "verdict", "reason"],
+        "required": ["id", "verdict", "line", "reason"],
         "properties": {
           "id": { "type": "string" },
+          "line": { "type": "integer" },
           "verdict": { "type": "string", "enum": ["confirm", "reject"] },
           "reason": { "type": "string" }
         }

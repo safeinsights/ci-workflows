@@ -155,16 +155,20 @@ bug in code the PR did not change but touches or depends on.
 2. Merge duplicates: same file, lines no more than 3 apart, same severity, and summaries that share
    at least half of their words. Keep the one with the longest evidence.
 3. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
-   unless the finding's line was added in this round.
-4. Add the open Important findings of the marker whose file changed in this round, or whose file is
-   not in the PR diff, for a recheck with their stored evidence. Other open findings stay open
-   without a recheck. When the round diff is empty but the push changed the file of an open finding
-   (for example a revert), the verifiers recheck that finding and no finder runs.
+   unless the finding's line was added in this round. In a full-diff round (see Re-review) every
+   known fingerprint is removed, because every PR line counts as added.
+4. Add every open Important finding of the marker, with its stored evidence, for a recheck. This
+   costs only verifier calls. When the round diff is empty, no finder runs, but the recheck does.
 5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
-   code and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must
-   reject style-only findings and findings it cannot confirm from the code.
+   code and the rules, and returns `confirm` or `reject` with one sentence and the current line for
+   each finding. It must reject style-only findings and findings it cannot confirm from the code. The
+   recheck text says that the line can have moved and that the verifier must find the code from the
+   summary and the evidence.
 6. Keep findings that the required number of verifiers confirm. A rechecked finding that is not
-   confirmed is closed. Keep at most 3 nits.
+   confirmed is closed. A confirmed recheck takes the line of the first confirming verdict. A new
+   Important finding that matches a confirmed open finding in the same file (same fingerprint, or
+   summaries that share at least half of their words) is not posted again: it moves the open
+   finding's line, so the gate counts the problem once. Keep at most 3 nits.
 
 If a Codex call fails or its output does not match the schema, the script retries it one time. A
 finder that fails again counts as no findings, and the review body says so. If all finders fail, or a
@@ -193,18 +197,20 @@ One PR review with `event: COMMENT`:
 
 ## Re-review
 
-On `opened`, `reopened` and `ready_for_review`: full diff from base to head, round 1.
+On `opened`: full diff from base to head, round 1.
 
-On `synchronize`:
+On `synchronize`, `reopened` and `ready_for_review`:
 
-1. Find the newest review by `github-actions[bot]` that has a v5 marker.
-2. Get the diff from the marker's `head` to the new head with the compare API. If that fails (for
-   example after a force-push), or if the marker is already for the head, use the full diff. Keep only
-   files whose added lines include lines of the full PR diff. Findings on lines that the round added
-   but the PR diff does not contain come from a merge of the base branch and are dropped.
+1. Find the newest review by `github-actions[bot]` that has a v5 marker. Without one, this is round 1
+   with the full diff.
+2. Ask the compare API whether the marker's `head` is an ancestor of the new head (status `ahead`).
+   If it is, get the diff between them. If it is not (a rebase or a force-push), if the compare
+   fails, or if the marker is already for the head (a re-run), use the full diff: a full-diff round.
+   Keep only files whose added lines include lines of the full PR diff. Findings on lines that the
+   round added but the PR diff does not contain come from a merge of the base branch and are dropped.
 3. Round = marker round + 1. The fingerprints of all earlier rounds go to the dedup step.
-4. If the round diff is empty, run no Codex call. Post a short review for the new head that says so
-   and carries the open findings forward.
+4. If the round diff is empty, no finder runs. The verifiers recheck the open findings, and a short
+   review for the new head says that there were no new changes.
 
 Inline comments always use the lines of the full PR diff, because GitHub accepts a review comment
 only on a line of the PR's diff.
@@ -231,11 +237,13 @@ Without that approval:
   changes a rule file.
 - `pull_request_review` events: no Codex call and no AWS credentials. Read the newest v5 marker. The
   job fails if the marker is not for the head commit, has open Important findings, or the PR changes
-  a rule file. A review that is still running posts its own result later, and the latest check run
-  for the commit is the one that counts.
+  a rule file.
 
-The `concurrency` group includes the event name, so a new push cancels the review in progress, and a
-review event does not cancel it.
+Both events use one `concurrency` group, and only a `pull_request` run cancels the run in progress.
+A review event that arrives during a review waits for it and then reads its marker, so its result is
+the newer check run. The cost: an approval takes effect only after the running review is complete.
+GitHub keeps one pending run for each group, so a review event that arrives while a push run waits to
+start replaces it. The next push or an approval corrects this.
 
 ## Security
 

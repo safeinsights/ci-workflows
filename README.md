@@ -312,10 +312,9 @@ posts the result as one PR review from `github-actions[bot]`, with inline commen
 3. **Verifiers.** Separate runs vote on each finding. A finding is posted only when a majority confirms it.
 4. **Post.** Inline comments on diff lines, other findings in the review body, a count first. A hidden
    marker keeps the round, the open Important findings and the fingerprints of posted findings.
-5. **Re-review.** On each push only the new changes are reviewed, posted findings are not repeated,
-   and open Important findings in changed files, or in files the PR does not change, are checked
-   again. From round 4 the review asks the
-   author to reconsider the approach.
+5. **Re-review.** On each push only the new changes are reviewed (the full diff after a rebase or
+   force-push), posted findings are not repeated, and the verifiers check each open Important finding
+   again at its current line. From round 4 the review asks the author to reconsider the approach.
 
 | Input | Default | Notes |
 |---|---|---|
@@ -373,7 +372,7 @@ does not see npm installs in `run` steps.
 
 Costs: each push runs `finders + verifiers × batches` Codex calls (15 findings per batch), plus
 Actions minutes. A monthly Bedrock budget alert in si-devops is the backstop, and `concurrency` cancels
-a superseded review of the same PR.
+a superseded review of the same PR. An approval during a review waits for that review to finish.
 
 ### Setting up a caller
 

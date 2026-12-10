@@ -15,4 +15,6 @@ For each finding, read the code at its file and line, and return one verdict wit
 - `confirm` when the code shows the problem as the finding describes it, and the problem matters under the rules above.
 - `reject` when you cannot confirm the problem from the code, when it is only about style, formatting or naming, or when the code already handles the case.
 
-Give a `reason` of one sentence for each verdict. Return a verdict for every finding.
+A finding from an earlier round can give a line that has moved since. Find its code from the summary and the evidence, not from the line alone.
+
+Give a `reason` of one sentence for each verdict, and the `line` where the problem is in the current code (the line of the finding when you reject it). Return a verdict for every finding.

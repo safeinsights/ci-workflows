@@ -21,7 +21,7 @@ export function fingerprint({ file, summary }) {
 const words = (summary) => new Set(summary.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])
 
 // Two finders word the same bug differently; two different bugs on nearby lines share few words.
-function sameProblem(a, b) {
+export function sameProblem(a, b) {
     const wa = words(a.summary)
     const wb = words(b.summary)
     const shared = [...wa].filter((w) => wb.has(w)).length
@@ -43,6 +43,21 @@ export function mergeDuplicates(findings) {
 export function dropRepeats(findings, priorFingerprints, added) {
     const prior = new Set(priorFingerprints)
     return findings.filter((f) => !prior.has(fingerprint(f)) || added.get(f.file)?.has(f.line))
+}
+
+// A new Important finding that an open finding already tracks moves that finding's line, so the
+// gate counts the problem once.
+export function absorbOpen(findings, open) {
+    const updated = open.map((o) => ({ ...o }))
+    const kept = []
+    for (const f of findings) {
+        const match =
+            f.severity === 'important' &&
+            updated.find((o) => o.file === f.file && (o.fingerprint === fingerprint(f) || sameProblem(o, f)))
+        if (match) match.line = f.line
+        else kept.push(f)
+    }
+    return { findings: kept, open: updated }
 }
 
 export function tallyVotes(items, verdictSets, required) {

@@ -32,11 +32,11 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-    # A new push cancels the review in progress. The event name keeps a review event (approval) from
-    # cancelling a running review.
+    # One group for both events. A new push cancels the review in progress. A review event (an
+    # approval) waits for a running review and then reads its marker, so its result is the newer one.
     concurrency:
-      group: ai-code-review-${{ github.repository }}-${{ github.event.pull_request.number }}-${{ github.event_name }}
-      cancel-in-progress: true
+      group: ai-code-review-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       # The merge commit of the PR, for Codex to read. No token is left on disk.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

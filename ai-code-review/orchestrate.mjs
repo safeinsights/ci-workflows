@@ -1,6 +1,6 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
 import { filterDiffText, parseDiff } from './diff.mjs'
-import { capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
+import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { decide, hasHumanApproval, latestMarker } from './gate.mjs'
 import { buildReview, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
@@ -40,15 +40,32 @@ const renderFindings = (batch) =>
         2,
     )
 
+// The diff since the last reviewed head, or the full PR diff with incremental false.
 async function roundDiffText(ctx, previous, headSha, fullText) {
+    const full = { text: fullText, incremental: false }
     // A marker for the head itself (a re-run, or one posted by another workflow) is no proof of review.
-    if (!previous || previous.head === headSha) return fullText
+    if (!previous || previous.head === headSha) return full
     try {
-        return await ctx.github.diff(previous.head, headSha)
+        // After a rebase or force-push the compare diff starts at the old merge base and repeats the PR.
+        const status = await ctx.github.compareStatus(previous.head, headSha)
+        if (status !== 'ahead') {
+            ctx.log(`${previous.head} is not an ancestor of the head (${status}). Reviewing the full diff.`)
+            return full
+        }
+        return { text: await ctx.github.diff(previous.head, headSha), incremental: true }
     } catch (err) {
         ctx.log(`Could not get the diff since ${previous.head} (${err.message}). Reviewing the full diff.`)
-        return fullText
+        return full
     }
+}
+
+// The line of the first confirming verdict that gives one; verifiers find moved code from the evidence.
+function currentLine(id, verdictSets, fallback) {
+    for (const set of verdictSets) {
+        const v = set.find((x) => x.id === id)
+        if (v?.verdict === 'confirm' && Number.isInteger(v.line) && v.line >= 1) return v.line
+    }
+    return fallback
 }
 
 async function runFinders(ctx, config, values, notes) {
@@ -75,7 +92,7 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
         ...recheck.map((o, i) => ({
             ...o,
             severity: 'important',
-            evidence: `Reported in an earlier round. Check whether the problem is still in the current code.${
+            evidence: `Reported in an earlier round. Check whether the problem is still in the current code. The line can be different now: find the code from the summary and the evidence.${
                 o.evidence ? `\nEvidence then: ${o.evidence}` : ''
             }`,
             id: `P${i + 1}`,
@@ -106,7 +123,7 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
         fresh: kept.filter((k) => k.id.startsWith('N')).map(({ id, ...finding }) => finding),
         recheck: kept
             .filter((k) => k.id.startsWith('P'))
-            .map((k) => k.stored),
+            .map((k) => ({ ...k.stored, line: currentLine(k.id, verdictSets, k.stored.line) })),
     }
 }
 
@@ -161,23 +178,21 @@ export async function runReview(ctx) {
 
     const config = DEPTHS[ctx.depth]
     if (!config) throw new Error(`Unknown depth "${ctx.depth}". Use quick, standard or deep.`)
-    const previous = ctx.event.action === 'synchronize' ? prior : null
+    // reopened and ready_for_review continue the rounds of the earlier marker.
+    const previous = ctx.event.action === 'opened' ? null : prior
     const round = previous ? previous.round + 1 : 1
-    const rawText = await roundDiffText(ctx, previous, head, fullText)
-    const pushed = parseDiff(rawText)
-    const { prAdded, baseAdded, keep } = splitRoundLines(pushed, full)
+    const { text: rawText, incremental } = await roundDiffText(ctx, previous, head, fullText)
+    const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
     const roundText = filterDiffText(rawText, keep)
     const roundDiff = parseDiff(roundText)
     const notes = []
     let findings = []
+    // Every open finding is rechecked in every round: it costs only verifier calls, and an open
+    // finding in a file that no push changes again has no other way to close.
     let stillOpen = previous?.open ?? []
     let finderRuns = 0
-    // Files outside the PR diff never show up in a round diff, so they are rechecked in every review
-    // round, and in any round whose push changed (for example reverted) them.
-    const needsRecheck = (o) => pushed.has(o.file) || (roundDiff.size > 0 && !full.has(o.file))
-    const recheck = stillOpen.filter(needsRecheck)
 
-    if (roundDiff.size > 0 || recheck.length) {
+    if (roundDiff.size > 0 || stillOpen.length) {
         const diffPath = await ctx.writeTemp('round.diff', roundText)
         const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
         let fresh = []
@@ -185,11 +200,13 @@ export async function runReview(ctx) {
             const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
             finderRuns = found.runs
             const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
-            fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], prAdded)
+            // In a full-diff round every PR line counts as added, so a known fingerprint is always a repeat.
+            fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], incremental ? prAdded : new Map())
         }
-        const verified = await runVerifiers(ctx, config, shared, fresh, recheck)
-        findings = capNits(sortBySeverity(verified.fresh), MAX_NITS)
-        stillOpen = [...stillOpen.filter((o) => !needsRecheck(o)), ...verified.recheck]
+        const verified = await runVerifiers(ctx, config, shared, fresh, stillOpen)
+        const absorbed = absorbOpen(verified.fresh, verified.recheck)
+        findings = capNits(sortBySeverity(absorbed.findings), MAX_NITS)
+        stillOpen = absorbed.open
     }
 
     const commentable = new Map([...full].map(([path, f]) => [path, f.commentable]))
