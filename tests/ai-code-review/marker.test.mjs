@@ -35,6 +35,11 @@ describe('marker', () => {
         assert.equal(readMarker(writeMarker({ ...STATE, fingerprints: [1] })), null)
     })
 
+    it('round-trips a summary that contains the marker prefix', () => {
+        const state = { ...STATE, open: [{ ...STATE.open[0], summary: 'see <!-- ai-code-review v5 {} --!> here' }] }
+        assert.deepEqual(readMarker(`x\n${writeMarker(state)}`), state)
+    })
+
     it('ignores a v4 marker', () => {
         assert.equal(readMarker('<!-- ai-code-review -->\n### AI code review'), null)
     })

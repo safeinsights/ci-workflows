@@ -195,8 +195,9 @@ On `synchronize`:
 
 1. Find the newest review by `github-actions[bot]` that has a v5 marker.
 2. Get the diff from the marker's `head` to the new head with the compare API. If that fails (for
-   example after a force-push), use the full diff. Keep only the files that are also in the full PR
-   diff, so a merge of the base branch into the PR does not review the base branch's changes.
+   example after a force-push), or if the marker is already for the head, use the full diff. Keep only
+   files whose added lines include lines of the full PR diff. Findings on lines that the round added
+   but the PR diff does not contain come from a merge of the base branch and are dropped.
 3. Round = marker round + 1. The fingerprints of all earlier rounds go to the dedup step.
 4. If the round diff is empty, run no Codex call. Post a short review for the new head that says so
    and carries the open findings forward.
@@ -209,8 +210,16 @@ is still possible.
 
 ## Pass or fail
 
-The job passes when a person (not a bot) has an `APPROVED` review on the head commit, as the latest
-of their approve, request-changes or dismissed reviews. That approval overrides both checks below.
+The job passes when a person (not a bot) with write access (`author_association` `OWNER`, `MEMBER`
+or `COLLABORATOR`) has an `APPROVED` review on the head commit, as the latest of their approve,
+request-changes or dismissed reviews. That approval overrides both checks below. The `pull_request`
+run reads the approvals again after it posts, so an approval given during the run counts. If the PR
+diff cannot be read (for example a PR too large for the compare API), the job fails with no review
+until such an approval; the review event then passes before it reads the diff.
+
+A verifier that returns no verdict for a finding counts as a failed run (retry, then the job fails).
+Rule files are read through their real path, which must stay inside the checkout, so a symlink to a
+file outside the repo is ignored.
 
 Without that approval:
 

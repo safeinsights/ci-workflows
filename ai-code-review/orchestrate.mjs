@@ -1,5 +1,5 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { addedLines, filterDiffText, parseDiff } from './diff.mjs'
+import { filterDiffText, parseDiff } from './diff.mjs'
 import { capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { decide, hasHumanApproval, latestMarker } from './gate.mjs'
 import { buildReview, withoutInline } from './payload.mjs'
@@ -41,7 +41,8 @@ const renderFindings = (batch) =>
     )
 
 async function roundDiffText(ctx, previous, headSha, fullText) {
-    if (!previous) return fullText
+    // A marker for the head itself (a re-run, or one posted by another workflow) is no proof of review.
+    if (!previous || previous.head === headSha) return fullText
     try {
         return await ctx.github.diff(previous.head, headSha)
     } catch (err) {
@@ -88,6 +89,8 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
                         const prompt = fill(ctx.templates.verifier, { ...values, FINDINGS: renderFindings(batch) })
                         const out = await ctx.codex({ model: VERIFIER_MODEL, schemaPath: ctx.schemas.verifier, prompt })
                         if (!Array.isArray(out?.verdicts)) throw new Error('output has no verdicts list')
+                        const missing = batch.filter((item) => !out.verdicts.some((v) => v.id === item.id)).map((item) => item.id)
+                        if (missing.length) throw new Error(`missing verdicts for ${missing.join(', ')}`)
                         return out.verdicts
                     }),
                 ),
@@ -104,6 +107,22 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
     }
 }
 
+// Lines that the round added but the PR diff does not contain come from a merge of the base branch.
+function splitRoundLines(rawRound, full) {
+    const prAdded = new Map()
+    const baseAdded = new Map()
+    const keep = new Set()
+    for (const [path, f] of rawRound) {
+        const inPr = full.get(path)
+        if (!inPr) continue
+        const own = new Set([...f.added].filter((l) => inPr.added.has(l)))
+        prAdded.set(path, own)
+        baseAdded.set(path, new Set([...f.added].filter((l) => !inPr.added.has(l))))
+        if (own.size > 0 || f.added.size === 0) keep.add(path)
+    }
+    return { prAdded, baseAdded, keep }
+}
+
 async function postReview(ctx, pr, review) {
     const first = await ctx.github.createReview(pr, review)
     if (first.ok) return
@@ -117,7 +136,15 @@ export async function runReview(ctx) {
     const head = pr.head.sha
     const reviews = await ctx.github.listReviews(pr.number)
     const approved = hasHumanApproval(reviews, head)
-    const fullText = await ctx.github.diff(pr.base.sha, head)
+    if (ctx.eventName === 'pull_request_review' && approved) {
+        return decide({ approved, open: 0, ruleChanges: [], reviewed: true })
+    }
+    let fullText
+    try {
+        fullText = await ctx.github.diff(pr.base.sha, head)
+    } catch (err) {
+        throw new Error(`Could not get the PR diff (${err.message}). A person must approve the head commit to pass this check.`)
+    }
     const full = parseDiff(fullText)
     const changedFiles = [...full.keys()]
     const rules = collectRules(changedFiles, ctx.readRepoFile)
@@ -133,7 +160,9 @@ export async function runReview(ctx) {
     if (!config) throw new Error(`Unknown depth "${ctx.depth}". Use quick, standard or deep.`)
     const previous = ctx.event.action === 'synchronize' ? prior : null
     const round = previous ? previous.round + 1 : 1
-    const roundText = filterDiffText(await roundDiffText(ctx, previous, head, fullText), new Set(changedFiles))
+    const rawText = await roundDiffText(ctx, previous, head, fullText)
+    const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
+    const roundText = filterDiffText(rawText, keep)
     const roundDiff = parseDiff(roundText)
     const notes = []
     let findings = []
@@ -145,7 +174,8 @@ export async function runReview(ctx) {
         const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
         const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
         finderRuns = found.runs
-        const fresh = dropRepeats(mergeDuplicates(found.findings), previous?.fingerprints ?? [], addedLines(roundDiff))
+        const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
+        const fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], prAdded)
         const recheck = stillOpen.filter((o) => roundDiff.has(o.file))
         const verified = await runVerifiers(ctx, config, shared, fresh, recheck)
         findings = capNits(sortBySeverity(verified.fresh), MAX_NITS)
@@ -167,5 +197,7 @@ export async function runReview(ctx) {
         notes,
     })
     await postReview(ctx, pr.number, review)
-    return { ...decide({ approved, open: open.length, ruleChanges, reviewed: true }), body: review.body }
+    // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
+    const approvedNow = hasHumanApproval(await ctx.github.listReviews(pr.number), head)
+    return { ...decide({ approved: approvedNow, open: open.length, ruleChanges, reviewed: true }), body: review.body }
 }

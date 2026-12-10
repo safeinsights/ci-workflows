@@ -5,7 +5,9 @@ const SUFFIX = ' -->'
 const SHA = /^[0-9a-f]{40}$/
 
 export function writeMarker(state) {
-    return `${PREFIX}${JSON.stringify(state).replaceAll('-->', '--\\u003e')}${SUFFIX}`
+    // Escaping < and > keeps a summary from ending the comment or faking another marker prefix.
+    const json = JSON.stringify(state).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
+    return `${PREFIX}${json}${SUFFIX}`
 }
 
 const isOpenFinding = (o) =>

@@ -5,7 +5,13 @@ import { writeMarker } from '../../ai-code-review/marker.mjs'
 
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
-const person = (login, state, commit_id = HEAD) => ({ user: { login, type: 'User' }, state, commit_id, body: '' })
+const person = (login, state, commit_id = HEAD, author_association = 'MEMBER') => ({
+    user: { login, type: 'User' },
+    state,
+    commit_id,
+    author_association,
+    body: '',
+})
 
 describe('hasHumanApproval', () => {
     it('is true for a person who approved the head commit', () => {
@@ -16,6 +22,12 @@ describe('hasHumanApproval', () => {
     })
     it('ignores bots', () => {
         assert.equal(hasHumanApproval([{ ...person('dependabot[bot]', 'APPROVED'), user: { login: 'dependabot[bot]', type: 'Bot' } }], HEAD), false)
+    })
+    it('ignores approvals from people without write access to the repo', () => {
+        assert.equal(hasHumanApproval([person('stranger', 'APPROVED', HEAD, 'NONE')], HEAD), false)
+        assert.equal(hasHumanApproval([person('past', 'APPROVED', HEAD, 'CONTRIBUTOR')], HEAD), false)
+        assert.equal(hasHumanApproval([person('owner', 'APPROVED', HEAD, 'OWNER')], HEAD), true)
+        assert.equal(hasHumanApproval([person('collab', 'APPROVED', HEAD, 'COLLABORATOR')], HEAD), true)
     })
     it('uses the latest deciding review of each person', () => {
         assert.equal(hasHumanApproval([person('ann', 'APPROVED'), person('ann', 'CHANGES_REQUESTED')], HEAD), false)

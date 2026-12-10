@@ -13,14 +13,14 @@ const diffFor = (path, lines) =>
 
 const bug = { file: 'src/a.ts', line: 1, severity: 'important', summary: 'Crash on null', evidence: 'x.y' }
 const bot = (state) => ({ user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'COMMENTED', body: writeMarker(state) })
-const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, body: '' }
+const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, author_association: 'MEMBER', body: '' }
 const verdictsFor = (prompt, verdict) => [...prompt.matchAll(/"id": "(\w+)"/g)].map((m) => ({ id: m[1], verdict, reason: 'r' }))
 
 function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }), verifier, createReview, files } = {}) {
     const posted = []
     const prompts = []
     const github = {
-        listReviews: async () => reviews,
+        listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
         diff: async (base, head) => {
             const key = `${base}...${head}`
             if (!(key in diffs)) throw new Error(`no diff ${key}`)
@@ -183,6 +183,51 @@ describe('runReview on pull_request', () => {
         assert.equal(s.posted.length, 0)
     })
 
+    it('reviews the full diff on synchronize when the newest marker is already for the head', async () => {
+        const prior = bot({ head: HEAD, round: 1, open: [], fingerprints: [] })
+        const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${HEAD}...${HEAD}`]: '' } })
+        await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.equal(s.posted[0].comments.length, 1)
+    })
+
+    it('uses an approval that arrives while the review runs', async () => {
+        let calls = 0
+        const s = setup({ diffs: fullOnlyA, reviews: () => (calls++ === 0 ? [] : [approval]) })
+        assert.equal((await runReview(s.ctx('pull_request', 'opened'))).pass, true)
+    })
+
+    it('ignores findings on lines that a merge of the base branch added', async () => {
+        const prior = bot({ head: OLD, round: 1, open: [], fingerprints: [] })
+        const round = [
+            'diff --git a/src/a.ts b/src/a.ts',
+            '--- a/src/a.ts',
+            '+++ b/src/a.ts',
+            '@@ -1,0 +1,1 @@',
+            '+x',
+            '@@ -49,0 +50,1 @@',
+            '+from main',
+            '',
+        ].join('\n')
+        const finder = () => ({ findings: [{ ...bug, line: 50, summary: 'Bug in main' }] })
+        const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${OLD}...${HEAD}`]: round }, finder })
+        const result = await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.equal(countOf(s.prompts, 'verifier.json'), 0)
+        assert.deepEqual(readMarker(s.posted[0].body).open, [])
+        assert.equal(result.pass, true)
+    })
+
+    it('treats a verifier that leaves out a finding as a failed run', async () => {
+        const s = setup({ diffs: fullOnlyA, verifier: () => ({ verdicts: [] }) })
+        await assert.rejects(runReview(s.ctx('pull_request', 'opened')), /missing verdicts for N1/)
+        assert.equal(s.posted.length, 0)
+    })
+
+    it('says a person can approve when the PR diff cannot be read', async () => {
+        const s = setup({ diffs: {} })
+        await assert.rejects(runReview(s.ctx('pull_request', 'opened')), /A person must approve the head commit/)
+    })
+
     it('rejects an unknown depth', async () => {
         const s = setup({ diffs: fullOnlyA })
         await assert.rejects(runReview({ ...s.ctx('pull_request', 'opened'), depth: 'huge' }), /Unknown depth "huge"/)
@@ -202,6 +247,11 @@ describe('runReview on pull_request_review', () => {
 
     it('passes when the head review has no open findings', async () => {
         const s = setup({ diffs, reviews: [bot({ head: HEAD, round: 1, open: [], fingerprints: [] })] })
+        assert.equal((await runReview(s.ctx('pull_request_review', 'submitted'))).pass, true)
+    })
+
+    it('passes an approved head without reading the diff', async () => {
+        const s = setup({ diffs: {}, reviews: [approval] })
         assert.equal((await runReview(s.ctx('pull_request_review', 'submitted'))).pass, true)
     })
 

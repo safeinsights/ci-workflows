@@ -1,29 +1,18 @@
 #!/usr/bin/env node
 // Entry point that ai-code-review.yaml runs. All logic is in orchestrate.mjs.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { createCodex } from './codex.mjs'
 import { createGitHub } from './github.mjs'
 import { runReview } from './orchestrate.mjs'
-import { safeRepoPath } from './paths.mjs'
+import { createRepoReader } from './paths.mjs'
 
 const env = process.env
 const here = fileURLToPath(new URL('.', import.meta.url))
 const workspace = resolve(env.GITHUB_WORKSPACE)
-
-function readRepoFile(path) {
-    const safe = safeRepoPath(path)
-    if (!safe) return null
-    const full = resolve(workspace, safe)
-    if (!full.startsWith(workspace + sep)) return null
-    try {
-        return readFileSync(full, 'utf8')
-    } catch {
-        return null
-    }
-}
+const readRepoFile = createRepoReader(workspace)
 
 const result = await runReview({
     event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),
