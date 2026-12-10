@@ -16,7 +16,8 @@ const isOpenFinding = (o) =>
     typeof o.fingerprint === 'string' &&
     typeof o.file === 'string' &&
     Number.isInteger(o.line) &&
-    typeof o.summary === 'string'
+    typeof o.summary === 'string' &&
+    (o.evidence === undefined || typeof o.evidence === 'string')
 
 export function readMarker(body) {
     if (typeof body !== 'string') return null

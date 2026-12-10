@@ -31,7 +31,14 @@ export function buildReview(input) {
     const open = [
         ...findings
             .filter((f) => f.severity === 'important')
-            .map((f) => ({ fingerprint: fingerprint(f), file: f.file, line: f.line, summary: f.summary })),
+            .map((f) => ({
+                fingerprint: fingerprint(f),
+                file: f.file,
+                line: f.line,
+                summary: f.summary,
+                // Kept for the recheck in later rounds; cut so the review body stays small.
+                evidence: f.evidence.slice(0, 500),
+            })),
         ...stillOpen,
     ]
 

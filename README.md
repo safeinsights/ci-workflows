@@ -313,7 +313,8 @@ posts the result as one PR review from `github-actions[bot]`, with inline commen
 4. **Post.** Inline comments on diff lines, other findings in the review body, a count first. A hidden
    marker keeps the round, the open Important findings and the fingerprints of posted findings.
 5. **Re-review.** On each push only the new changes are reviewed, posted findings are not repeated,
-   and open Important findings in changed files are checked again. From round 4 the review asks the
+   and open Important findings in changed files, or in files the PR does not change, are checked
+   again. From round 4 the review asks the
    author to reconsider the approach.
 
 | Input | Default | Notes |

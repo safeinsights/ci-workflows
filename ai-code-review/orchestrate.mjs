@@ -75,8 +75,11 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
         ...recheck.map((o, i) => ({
             ...o,
             severity: 'important',
-            evidence: 'Reported in an earlier round. Check whether the problem is still in the current code.',
+            evidence: `Reported in an earlier round. Check whether the problem is still in the current code.${
+                o.evidence ? `\nEvidence then: ${o.evidence}` : ''
+            }`,
             id: `P${i + 1}`,
+            stored: o,
         })),
     ]
     if (!items.length) return { fresh: [], recheck: [] }
@@ -103,7 +106,7 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
         fresh: kept.filter((k) => k.id.startsWith('N')).map(({ id, ...finding }) => finding),
         recheck: kept
             .filter((k) => k.id.startsWith('P'))
-            .map(({ fingerprint, file, line, summary }) => ({ fingerprint, file, line, summary })),
+            .map((k) => k.stored),
     }
 }
 
@@ -166,8 +169,7 @@ export async function runReview(ctx) {
     const roundDiff = parseDiff(roundText)
     const notes = []
     let findings = []
-    // A finding in a file that the PR no longer changes cannot be rechecked or commented on: close it.
-    let stillOpen = (previous?.open ?? []).filter((o) => full.has(o.file))
+    let stillOpen = previous?.open ?? []
     let finderRuns = 0
 
     if (roundDiff.size > 0) {
@@ -177,10 +179,11 @@ export async function runReview(ctx) {
         finderRuns = found.runs
         const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
         const fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], prAdded)
-        const recheck = stillOpen.filter((o) => roundDiff.has(o.file))
-        const verified = await runVerifiers(ctx, config, shared, fresh, recheck)
+        // Files outside the PR diff never show up in a round diff, so they are rechecked every round.
+        const needsRecheck = (o) => roundDiff.has(o.file) || !full.has(o.file)
+        const verified = await runVerifiers(ctx, config, shared, fresh, stillOpen.filter(needsRecheck))
         findings = capNits(sortBySeverity(verified.fresh), MAX_NITS)
-        stillOpen = [...stillOpen.filter((o) => !roundDiff.has(o.file)), ...verified.recheck]
+        stillOpen = [...stillOpen.filter((o) => !needsRecheck(o)), ...verified.recheck]
     }
 
     const commentable = new Map([...full].map(([path, f]) => [path, f.commentable]))

@@ -151,12 +151,24 @@ describe('runReview on pull_request', () => {
         assert.equal(result.pass, false)
     })
 
-    it('closes open findings in files that are no longer in the PR diff', async () => {
-        const gone = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Gone' }
-        const prior = bot({ head: OLD, round: 1, open: [gone], fingerprints: [] })
+    it('rechecks open findings in files the PR does not change, with their stored evidence', async () => {
+        const outside = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Caller breaks', evidence: 'b calls a()' }
+        const prior = bot({ head: OLD, round: 1, open: [outside], fingerprints: [] })
+        const diffs = { ...fullOnlyA, [`${OLD}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
+        const verifier = ({ prompt }) => ({ verdicts: verdictsFor(prompt, prompt.includes('"id": "P1"') ? 'confirm' : 'reject') })
+        const s = setup({ reviews: [prior], diffs, finder: () => ({ findings: [] }), verifier })
+        await runReview(s.ctx('pull_request', 'synchronize'))
+        const recheck = s.prompts.find((p) => p.schemaPath === 'verifier.json' && p.prompt.includes('"id": "P1"'))
+        assert.match(recheck.prompt, /b calls a\(\)/)
+        assert.deepEqual(readMarker(s.posted[0].body).open, [outside])
+    })
+
+    it('keeps open findings in unchanged files when the round diff is empty', async () => {
+        const outside = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Caller breaks' }
+        const prior = bot({ head: OLD, round: 1, open: [outside], fingerprints: [] })
         const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${OLD}...${HEAD}`]: '' } })
         await runReview(s.ctx('pull_request', 'synchronize'))
-        assert.deepEqual(readMarker(s.posted[0].body).open, [])
+        assert.deepEqual(readMarker(s.posted[0].body).open, [outside])
     })
 
     it('moves inline comments into the body when GitHub refuses them', async () => {

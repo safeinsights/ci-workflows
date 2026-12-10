@@ -156,9 +156,9 @@ bug in code the PR did not change but touches or depends on.
    at least half of their words. Keep the one with the longest evidence.
 3. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
    unless the finding's line was added in this round.
-4. Add the open Important findings of the marker whose file changed in this round, for a recheck.
-   Open findings in files that did not change stay open without a recheck. Open findings in files
-   that the PR diff no longer contains are closed.
+4. Add the open Important findings of the marker whose file changed in this round, or whose file is
+   not in the PR diff, for a recheck with their stored evidence. Other open findings stay open
+   without a recheck. An empty round rechecks nothing.
 5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
    code and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must
    reject style-only findings and findings it cannot confirm from the code.
@@ -185,7 +185,8 @@ One PR review with `event: COMMENT`:
 - From round 4, the body asks the author to reconsider the approach and not only fix each finding.
 - The body ends with the hidden marker:
   `<!-- ai-code-review v5 {"head":"<sha>","round":N,"open":[...],"fingerprints":[...]} -->`.
-  `open` lists every open Important finding (`fingerprint`, `file`, `line`, `summary`): new ones and
+  `open` lists every open Important finding (`fingerprint`, `file`, `line`, `summary`, and
+  `evidence` cut to 500 characters): new ones and
   the ones still open from earlier rounds. `-->` inside the JSON is written as `-->`, so the
   HTML comment cannot end early.
 

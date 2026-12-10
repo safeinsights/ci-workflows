@@ -45,10 +45,18 @@ describe('buildReview', () => {
         assert.match(review.body, /`src\/a\.ts:99`: Typo\n  line one\n  line two\n/)
     })
 
+    it('cuts the evidence in the marker to 500 characters', () => {
+        const { open } = buildReview(input({ findings: [{ ...imp, evidence: 'x'.repeat(900) }] }))
+        assert.equal(open[0].evidence.length, 500)
+    })
+
     it('writes a marker with new and still-open Important findings and all fingerprints', () => {
         const { open, review } = buildReview(input({ stillOpen: [old] }))
         const marker = readMarker(review.body)
-        assert.deepEqual(open, [{ fingerprint: fingerprint(imp), file: 'src/a.ts', line: 5, summary: 'Crash on null' }, old])
+        assert.deepEqual(open, [
+            { fingerprint: fingerprint(imp), file: 'src/a.ts', line: 5, summary: 'Crash on null', evidence: 'a.b when a is null' },
+            old,
+        ])
         assert.deepEqual(marker.open, open)
         assert.deepEqual(marker.fingerprints, ['0'.repeat(16), fingerprint(imp), fingerprint(nit)])
         assert.match(review.body, /Still open from earlier rounds:\n- \*\*Important\*\* `src\/z\.ts:1`: Old bug/)

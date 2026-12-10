@@ -33,6 +33,7 @@ describe('marker', () => {
         assert.equal(readMarker(writeMarker({ ...STATE, round: 0 })), null)
         assert.equal(readMarker(writeMarker({ ...STATE, open: [{ file: 'x' }] })), null)
         assert.equal(readMarker(writeMarker({ ...STATE, fingerprints: [1] })), null)
+        assert.equal(readMarker(writeMarker({ ...STATE, open: [{ ...STATE.open[0], evidence: 3 }] })), null)
     })
 
     it('round-trips a summary that contains the marker prefix', () => {
