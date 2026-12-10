@@ -55,12 +55,12 @@ jobs:
               const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url"))
               const ref = String(claims.job_workflow_ref)
               const sha = String(claims.job_workflow_sha)
-              console.log(`job_workflow_ref=${ref} job_workflow_sha=${sha}`)
+              console.log("job_workflow_ref=" + ref + " job_workflow_sha=" + sha)
               if (!ref.startsWith("safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@") || !/^[0-9a-f]{40}$/.test(sha)) {
                 console.log("::error::The OIDC token does not name this workflow and a commit SHA")
                 process.exit(1)
               }
-              require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\n`)
+              require("fs").appendFileSync(process.env.GITHUB_OUTPUT, "sha=" + sha + "\n")
             '
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
