@@ -164,24 +164,30 @@ export async function runReview(ctx) {
     const previous = ctx.event.action === 'synchronize' ? prior : null
     const round = previous ? previous.round + 1 : 1
     const rawText = await roundDiffText(ctx, previous, head, fullText)
-    const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
+    const pushed = parseDiff(rawText)
+    const { prAdded, baseAdded, keep } = splitRoundLines(pushed, full)
     const roundText = filterDiffText(rawText, keep)
     const roundDiff = parseDiff(roundText)
     const notes = []
     let findings = []
     let stillOpen = previous?.open ?? []
     let finderRuns = 0
+    // Files outside the PR diff never show up in a round diff, so they are rechecked in every review
+    // round, and in any round whose push changed (for example reverted) them.
+    const needsRecheck = (o) => pushed.has(o.file) || (roundDiff.size > 0 && !full.has(o.file))
+    const recheck = stillOpen.filter(needsRecheck)
 
-    if (roundDiff.size > 0) {
+    if (roundDiff.size > 0 || recheck.length) {
         const diffPath = await ctx.writeTemp('round.diff', roundText)
         const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
-        const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
-        finderRuns = found.runs
-        const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
-        const fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], prAdded)
-        // Files outside the PR diff never show up in a round diff, so they are rechecked every round.
-        const needsRecheck = (o) => roundDiff.has(o.file) || !full.has(o.file)
-        const verified = await runVerifiers(ctx, config, shared, fresh, stillOpen.filter(needsRecheck))
+        let fresh = []
+        if (roundDiff.size > 0) {
+            const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
+            finderRuns = found.runs
+            const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
+            fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], prAdded)
+        }
+        const verified = await runVerifiers(ctx, config, shared, fresh, recheck)
         findings = capNits(sortBySeverity(verified.fresh), MAX_NITS)
         stillOpen = [...stillOpen.filter((o) => !needsRecheck(o)), ...verified.recheck]
     }

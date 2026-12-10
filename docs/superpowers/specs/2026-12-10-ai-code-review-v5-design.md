@@ -158,7 +158,8 @@ bug in code the PR did not change but touches or depends on.
    unless the finding's line was added in this round.
 4. Add the open Important findings of the marker whose file changed in this round, or whose file is
    not in the PR diff, for a recheck with their stored evidence. Other open findings stay open
-   without a recheck. An empty round rechecks nothing.
+   without a recheck. When the round diff is empty but the push changed the file of an open finding
+   (for example a revert), the verifiers recheck that finding and no finder runs.
 5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
    code and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must
    reject style-only findings and findings it cannot confirm from the code.

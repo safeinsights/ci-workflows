@@ -163,6 +163,18 @@ describe('runReview on pull_request', () => {
         assert.deepEqual(readMarker(s.posted[0].body).open, [outside])
     })
 
+    it('rechecks, without finders, an open finding whose file a push reverted', async () => {
+        const reverted = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Gone' }
+        const prior = bot({ head: OLD, round: 1, open: [reverted], fingerprints: [] })
+        const diffs = { ...fullOnlyA, [`${OLD}...${HEAD}`]: diffFor('src/b.ts', ['y']) }
+        const verifier = ({ prompt }) => ({ verdicts: verdictsFor(prompt, 'reject') })
+        const s = setup({ reviews: [prior], diffs, verifier })
+        await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.equal(countOf(s.prompts, 'finder.json'), 0)
+        assert.equal(countOf(s.prompts, 'verifier.json'), 3)
+        assert.deepEqual(readMarker(s.posted[0].body).open, [])
+    })
+
     it('keeps open findings in unchanged files when the round diff is empty', async () => {
         const outside = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Caller breaks' }
         const prior = bot({ head: OLD, round: 1, open: [outside], fingerprints: [] })
