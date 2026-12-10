@@ -320,7 +320,8 @@ posts the result as one PR review from `github-actions[bot]`, with inline commen
 | `depth` | `standard` | `quick`: 1 finder on Terra, 1 verifier. `standard`: 2 finders on Sol, 3 verifiers, 2 must agree. `deep`: 4 finders on Sol, 3 verifiers, 2 must agree. Verifiers use Sol. Sol is the Opus-class model (about $2.20 in / $11 out per million tokens); Terra costs about half |
 
 **Pass or fail.** The job fails while an Important finding is open or while the PR changes a rule file.
-An `APPROVED` review from a person on the head commit overrides both. A review event runs no Codex and
+An `APPROVED` review on the head commit from a person with write access (owner, member or
+collaborator) overrides both, also when the PR diff is too large to read. A review event runs no Codex and
 assumes no AWS role: it reads the last review and decides again.
 
 ### `REVIEW.md`
