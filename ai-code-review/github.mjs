@@ -1,0 +1,44 @@
+export class GitHubError extends Error {
+    constructor(status, message) {
+        super(message)
+        this.status = status
+    }
+}
+
+export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = globalThis.fetch }) {
+    async function request(path, { method = 'GET', accept = 'application/vnd.github+json', body } = {}) {
+        const headers = { accept, authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28' }
+        if (body !== undefined) headers['content-type'] = 'application/json'
+        return fetchImpl(`${apiUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    }
+
+    async function fail(res, what) {
+        throw new GitHubError(res.status, `${what} failed with HTTP ${res.status}: ${(await res.text()).slice(0, 500)}`)
+    }
+
+    return {
+        async diff(base, head) {
+            const res = await request(`/repos/${repo}/compare/${base}...${head}`, { accept: 'application/vnd.github.diff' })
+            if (!res.ok) await fail(res, `Diff ${base}...${head}`)
+            return res.text()
+        },
+
+        async listReviews(pr) {
+            const all = []
+            for (let page = 1; ; page++) {
+                const res = await request(`/repos/${repo}/pulls/${pr}/reviews?per_page=100&page=${page}`)
+                if (!res.ok) await fail(res, 'Listing reviews')
+                const batch = await res.json()
+                all.push(...batch)
+                if (batch.length < 100) return all
+            }
+        },
+
+        async createReview(pr, review) {
+            const res = await request(`/repos/${repo}/pulls/${pr}/reviews`, { method: 'POST', body: review })
+            if (res.status === 422) return { ok: false, message: await res.text() }
+            if (!res.ok) await fail(res, 'Posting the review')
+            return { ok: true }
+        },
+    }
+}
