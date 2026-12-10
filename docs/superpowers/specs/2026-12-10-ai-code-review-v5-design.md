@@ -71,9 +71,11 @@ The workflow stays one job. Steps:
 calls as child processes with `setpriv --no-new-privs codex exec --ephemeral --sandbox read-only
 --output-schema <file>`, and runs each group (finders, verifiers) at the same time.
 
-Open item for the plan: how a called workflow finds its own SHA. Candidates are the `job_workflow_ref`
-claim of the OIDC token, or a `ci-workflows-ref` input that the caller sets to the same SHA as its
-`uses:` line. Prefer the method that needs no caller input.
+The called workflow gets its own SHA from the `job_workflow_ref` claim of the job's OIDC token
+(`safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<sha>`). GitHub gives no context
+variable for it: `github.sha` and `github.workflow_sha` refer to the caller. The step fails if the
+claim does not name `safeinsights/ci-workflows` with a 40-character SHA. The plan starts with a check
+that the claim has this form for a caller that pins a SHA.
 
 ### Modules of `ai-code-review/`
 
