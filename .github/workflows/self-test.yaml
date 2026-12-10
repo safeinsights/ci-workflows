@@ -75,18 +75,6 @@ jobs:
     with:
       exclude: tests
 
-  # Reviews this repo's own pull requests, so every change here is also an end-to-end test of the
-  # review: the OIDC exchange, this workflow's own checkout, the Bedrock calls and the PR review.
-  # Skipped on pushes to main (no PR).
-  ai-code-review:
-    permissions:
-      contents: read
-      pull-requests: write
-      id-token: write
-    uses: ./.github/workflows/ai-code-review.yaml
-    with:
-      depth: quick
-
   harbor-image:
     uses: ./.github/workflows/harbor-image.yaml
     with:

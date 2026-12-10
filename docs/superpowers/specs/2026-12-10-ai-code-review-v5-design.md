@@ -135,7 +135,7 @@ Each finder gets:
 
 Focus by finder index: 1 logic and error handling, 2 security and data/migrations, 3 tests and API or
 schema compatibility, 4 concurrency and performance. Quick uses focus 1 with a prompt that covers all
-four areas.
+four areas. Standard gives finder 1 focuses 1 and 3, and finder 2 focuses 2 and 4.
 
 Output schema for each finding:
 
@@ -152,12 +152,13 @@ bug in code the PR did not change but touches or depends on.
 
 1. Drop findings whose file is not in the repo, whose path leaves the repo, or whose line is not a
    positive integer.
-2. Merge duplicates: same file, lines no more than 3 apart, same severity. Keep the one with the
-   longest evidence.
+2. Merge duplicates: same file, lines no more than 3 apart, same severity, and summaries that share
+   at least half of their words. Keep the one with the longest evidence.
 3. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
    unless the finding's line was added in this round.
 4. Add the open Important findings of the marker whose file changed in this round, for a recheck.
-   Open findings in files that did not change stay open without a recheck.
+   Open findings in files that did not change stay open without a recheck. Open findings in files
+   that the PR diff no longer contains are closed.
 5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
    code and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must
    reject style-only findings and findings it cannot confirm from the code.
@@ -175,7 +176,8 @@ One PR review with `event: COMMENT`:
 
 - Inline comments for kept findings whose line is in the diff, sorted Important, Pre-existing, Nit.
   Each comment starts with the tag, for example `**Important**`.
-- Kept findings whose line is not in the diff go in the body, in a list with `file:line`.
+- Kept findings whose line is not in the diff go in the body, in a list with `file:line` and the
+  evidence.
 - The body starts with the count, for example `2 important, 1 pre-existing, 0 nits`, or
   `No issues found.` and one sentence on what was checked. Open Important findings from earlier
   rounds follow in a "Still open" list.
@@ -246,8 +248,8 @@ and approves that change.
 
 - `node --test` unit tests for `rules.mjs`, `marker.mjs`, `findings.mjs` and `payload.mjs`, with the
   fixtures in `tests/ai-code-review/`.
-- `self-test.yaml` runs the unit tests and keeps its `ai-code-review` job (with `depth: quick`), so
-  each PR to this repo is also an end-to-end test.
+- `self-test.yaml` runs the unit tests. `ai-code-review-self-test.yaml` calls the workflow with
+  `depth: quick` and the caller triggers, so each PR to this repo is also an end-to-end test.
 - `actionlint` covers the YAML.
 
 ## Rollout

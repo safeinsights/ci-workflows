@@ -295,7 +295,8 @@ signing only happen on a caller's `main`, so the first such run is the real test
 those steps. Locally: `actionlint` from the repo root.
 
 `ai-code-review-unit` runs the `node:test` tests of `ai-code-review/` (`node --test tests/ai-code-review/*.test.mjs`
-locally), and the `ai-code-review` job reviews each PR of this repo at `depth: quick`.
+locally). `ai-code-review-self-test.yaml` reviews each PR of this repo at `depth: quick`, with the
+same triggers as a caller, so an approval can pass it.
 
 ## `ai-code-review.yaml`
 

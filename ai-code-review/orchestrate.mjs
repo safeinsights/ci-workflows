@@ -166,7 +166,8 @@ export async function runReview(ctx) {
     const roundDiff = parseDiff(roundText)
     const notes = []
     let findings = []
-    let stillOpen = previous?.open ?? []
+    // A finding in a file that the PR no longer changes cannot be rechecked or commented on: close it.
+    let stillOpen = (previous?.open ?? []).filter((o) => full.has(o.file))
     let finderRuns = 0
 
     if (roundDiff.size > 0) {

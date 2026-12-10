@@ -40,6 +40,11 @@ describe('buildReview', () => {
         assert.equal(review.event, 'COMMENT')
     })
 
+    it('gives the evidence of findings outside the diff', () => {
+        const { review } = buildReview(input({ findings: [{ ...nit, evidence: 'line one\nline two' }] }))
+        assert.match(review.body, /`src\/a\.ts:99`: Typo\n  line one\n  line two\n/)
+    })
+
     it('writes a marker with new and still-open Important findings and all fingerprints', () => {
         const { open, review } = buildReview(input({ stillOpen: [old] }))
         const marker = readMarker(review.body)

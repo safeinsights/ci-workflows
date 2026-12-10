@@ -6,7 +6,10 @@ export const FOCUS = [
 ]
 
 export function finderFocus(index, count) {
-    return count === 1 ? `all of these: ${FOCUS.join('; ')}` : FOCUS[index % FOCUS.length]
+    if (count === 1) return `all of these: ${FOCUS.join('; ')}`
+    // With fewer finders than focuses, each finder takes several, so every focus has a finder.
+    const mine = FOCUS.filter((_, j) => j % count === index)
+    return mine.length ? mine.join('; ') : FOCUS[index % FOCUS.length]
 }
 
 export function fill(template, values) {

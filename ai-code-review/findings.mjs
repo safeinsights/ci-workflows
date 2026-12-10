@@ -18,10 +18,22 @@ export function fingerprint({ file, summary }) {
     return createHash('sha256').update(`${file}\n${words}`).digest('hex').slice(0, 16)
 }
 
+const words = (summary) => new Set(summary.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])
+
+// Two finders word the same bug differently; two different bugs on nearby lines share few words.
+function sameProblem(a, b) {
+    const wa = words(a.summary)
+    const wb = words(b.summary)
+    const shared = [...wa].filter((w) => wb.has(w)).length
+    return shared / (new Set([...wa, ...wb]).size || 1) >= 0.5
+}
+
 export function mergeDuplicates(findings) {
     const kept = []
     for (const f of findings) {
-        const i = kept.findIndex((k) => k.file === f.file && k.severity === f.severity && Math.abs(k.line - f.line) <= 3)
+        const i = kept.findIndex(
+            (k) => k.file === f.file && k.severity === f.severity && Math.abs(k.line - f.line) <= 3 && sameProblem(k, f),
+        )
         if (i === -1) kept.push(f)
         else if (f.evidence.length > kept[i].evidence.length) kept[i] = f
     }

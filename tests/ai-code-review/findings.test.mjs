@@ -56,6 +56,15 @@ describe('mergeDuplicates', () => {
         assert.deepEqual(merged, [f({ line: 13, evidence: 'much longer' })])
     })
     it('keeps findings 4 lines apart', () => assert.equal(mergeDuplicates([f(), f({ line: 14 })]).length, 2))
+    it('keeps nearby findings with different summaries', () => {
+        const other = f({ line: 11, summary: 'Race between the two writes loses an update' })
+        assert.equal(mergeDuplicates([f(), other]).length, 2)
+    })
+    it('merges nearby findings whose summaries share most words', () => {
+        const a = f({ summary: 'The null user crashes the handler' })
+        const b = f({ line: 12, summary: 'Handler crashes when the user is null', evidence: 'longer evidence' })
+        assert.deepEqual(mergeDuplicates([a, b]), [b])
+    })
     it('keeps different severities', () => assert.equal(mergeDuplicates([f(), f({ severity: 'nit' })]).length, 2))
 })
 

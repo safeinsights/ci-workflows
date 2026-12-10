@@ -21,6 +21,10 @@ describe('finderFocus', () => {
     it('gives each of several finders its own focus', () => {
         assert.deepEqual([0, 1, 2, 3].map((i) => finderFocus(i, 4)), FOCUS)
     })
+    it('covers every focus with two finders', () => {
+        const both = finderFocus(0, 2) + finderFocus(1, 2)
+        for (const focus of FOCUS) assert.ok(both.includes(focus), focus)
+    })
 })
 
 describe('templates', () => {

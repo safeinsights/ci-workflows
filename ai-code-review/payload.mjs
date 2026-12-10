@@ -11,6 +11,11 @@ export function formatCount({ important, pre_existing, nit }) {
 
 const at = (f) => `\`${f.file}:${f.line}\``
 
+function outsideItem(f) {
+    const evidence = f.evidence ? f.evidence.split('\n').map((l) => `\n  ${l}`).join('') : ''
+    return `- **${TAG[f.severity]}** ${at(f)}: ${f.summary}${evidence}`
+}
+
 function headline({ emptyRound, finderRuns, findings }) {
     if (emptyRound) return 'No new changes to review since the last round.'
     if (!findings.length) {
@@ -32,7 +37,7 @@ export function buildReview(input) {
 
     const lines = [`### AI code review (round ${round}, ${depth})`, '', headline(input)]
     if (outside.length) {
-        lines.push('', 'Outside the diff:', ...outside.map((f) => `- **${TAG[f.severity]}** ${at(f)}: ${f.summary}`))
+        lines.push('', 'Outside the diff:', ...outside.map(outsideItem))
     }
     if (stillOpen.length) {
         lines.push('', 'Still open from earlier rounds:', ...stillOpen.map((f) => `- **Important** ${at(f)}: ${f.summary}`))

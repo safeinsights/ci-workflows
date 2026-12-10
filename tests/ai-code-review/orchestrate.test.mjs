@@ -151,6 +151,14 @@ describe('runReview on pull_request', () => {
         assert.equal(result.pass, false)
     })
 
+    it('closes open findings in files that are no longer in the PR diff', async () => {
+        const gone = { fingerprint: 'e'.repeat(16), file: 'src/b.ts', line: 1, summary: 'Gone' }
+        const prior = bot({ head: OLD, round: 1, open: [gone], fingerprints: [] })
+        const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${OLD}...${HEAD}`]: '' } })
+        await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.deepEqual(readMarker(s.posted[0].body).open, [])
+    })
+
     it('moves inline comments into the body when GitHub refuses them', async () => {
         const calls = []
         const createReview = async (_pr, review) => (calls.push(review), calls.length === 1 ? { ok: false, message: '422' } : { ok: true })
