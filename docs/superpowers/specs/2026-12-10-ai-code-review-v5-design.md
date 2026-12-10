@@ -71,11 +71,11 @@ The workflow stays one job. Steps:
 calls as child processes with `setpriv --no-new-privs codex exec --ephemeral --sandbox read-only
 --output-schema <file>`, and runs each group (finders, verifiers) at the same time.
 
-The called workflow gets its own SHA from the `job_workflow_ref` claim of the job's OIDC token
-(`safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<sha>`). GitHub gives no context
-variable for it: `github.sha` and `github.workflow_sha` refer to the caller. The step fails if the
-claim does not name `safeinsights/ci-workflows` with a 40-character SHA. The plan starts with a check
-that the claim has this form for a caller that pins a SHA.
+The called workflow gets its own SHA from the job's OIDC token: `job_workflow_ref` must start with
+`safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@`, and `job_workflow_sha` is the
+40-character SHA to check out. GitHub gives no context variable for it: `github.sha` and
+`github.workflow_sha` refer to the caller. Use `job_workflow_sha` and not the ref suffix, because the
+ref is a branch ref when this repo's self-test calls the workflow locally.
 
 ### Modules of `ai-code-review/`
 
@@ -85,12 +85,18 @@ that the claim has this form for a caller that pins a SHA.
 | `rules.mjs`       | finds rule files and builds the "repo rules" text for each changed path    |
 | `marker.mjs`      | reads and writes the hidden state marker in the review body                |
 | `findings.mjs`    | fingerprints, merges duplicates, counts votes, sorts by severity           |
+| `diff.mjs`        | parses a unified diff into changed files, added and commentable lines      |
+| `gate.mjs`        | human approval, newest marker, pass or fail decision                       |
+| `prompt.mjs`      | finder focus texts and template fill                                       |
+| `codex.mjs`       | runs one `codex exec` child process and parses its JSON output             |
+| `orchestrate.mjs` | the review stages, with GitHub and Codex passed in                         |
 | `github.mjs`      | GitHub API calls (diff, compare, reviews, comments) with `fetch`           |
 | `payload.mjs`     | builds the PR review payload (inline comments plus body)                   |
 | `prompts/*.md`    | finder prompt for each focus, verifier prompt                              |
 | `schemas/*.json`  | JSON output schemas for finders and verifiers                              |
 
-Only `review.mjs` and `github.mjs` do I/O. The other modules are pure functions and have unit tests.
+Only `review.mjs`, `github.mjs` and `codex.mjs` do I/O. `orchestrate.mjs` gets them as arguments and
+has unit tests with fakes. The other modules are pure functions and have unit tests.
 
 ## Repo rules
 
@@ -114,9 +120,9 @@ prompt tells the model to obey these rules. The script itself does not parse the
 A rule file is any `CLAUDE.md`, `AGENTS.md` or `REVIEW.md` at any depth, or a file that a root rule
 file imports with `@`.
 
-When the diff from base to head changes a rule file, the job fails unless the PR has an `APPROVED`
-review from a user whose type is not `Bot`, with `commit_id` equal to the head SHA. The review body
-lists the changed rule files and says that a person must approve.
+When the diff from base to head changes a rule file, the job fails unless a person approved the head
+commit (see Pass or fail). The review body lists the changed rule files and says that a person must
+approve.
 
 ## Finders
 
@@ -144,18 +150,24 @@ bug in code the PR did not change but touches or depends on.
 
 ## Merge and verify
 
-1. Merge duplicates: same file, lines no more than 3 apart, same severity. Keep the one with the
+1. Drop findings whose file is not in the repo, whose path leaves the repo, or whose line is not a
+   positive integer.
+2. Merge duplicates: same file, lines no more than 3 apart, same severity. Keep the one with the
    longest evidence.
-2. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
-   unless the finding's line changed in this round.
-3. Send all remaining findings, in batches of at most 15, to each verifier. A verifier gets the code
-   and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must reject
-   style-only findings and findings it cannot confirm from the code.
-4. Keep findings that the required number of verifiers confirm.
+3. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
+   unless the finding's line was added in this round.
+4. Add the open Important findings of the marker whose file changed in this round, for a recheck.
+   Open findings in files that did not change stay open without a recheck.
+5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
+   code and the rules, and returns `confirm` or `reject` with one sentence for each finding. It must
+   reject style-only findings and findings it cannot confirm from the code.
+6. Keep findings that the required number of verifiers confirm. A rechecked finding that is not
+   confirmed is closed. Keep at most 3 nits.
 
-If a Codex call fails or its output does not match the schema, the script retries it one time. If it
-fails again, that run counts as no findings (finder) or as rejecting all findings (verifier), and the
-review body says so. If all finders fail, the job fails.
+If a Codex call fails or its output does not match the schema, the script retries it one time. A
+finder that fails again counts as no findings, and the review body says so. If all finders fail, or a
+verifier fails again, the job fails and posts no review: a missing vote cannot safely count as confirm
+or reject.
 
 ## Post
 
@@ -165,11 +177,15 @@ One PR review with `event: COMMENT`:
   Each comment starts with the tag, for example `**Important**`.
 - Kept findings whose line is not in the diff go in the body, in a list with `file:line`.
 - The body starts with the count, for example `2 important, 1 pre-existing, 0 nits`, or
-  `No issues found.` and one sentence on what was checked.
+  `No issues found.` and one sentence on what was checked. Open Important findings from earlier
+  rounds follow in a "Still open" list.
 - The body shows the rule-file gate status when the gate applies.
 - From round 4, the body asks the author to reconsider the approach and not only fix each finding.
 - The body ends with the hidden marker:
-  `<!-- ai-code-review v5 {"head":"<sha>","round":N,"important":K,"fingerprints":[...]} -->`.
+  `<!-- ai-code-review v5 {"head":"<sha>","round":N,"open":[...],"fingerprints":[...]} -->`.
+  `open` lists every open Important finding (`fingerprint`, `file`, `line`, `summary`): new ones and
+  the ones still open from earlier rounds. `-->` inside the JSON is written as `-->`, so the
+  HTML comment cannot end early.
 
 ## Re-review
 
@@ -179,21 +195,34 @@ On `synchronize`:
 
 1. Find the newest review by `github-actions[bot]` that has a v5 marker.
 2. Get the diff from the marker's `head` to the new head with the compare API. If that fails (for
-   example after a force-push), use the full diff.
+   example after a force-push), use the full diff. Keep only the files that are also in the full PR
+   diff, so a merge of the base branch into the PR does not review the base branch's changes.
 3. Round = marker round + 1. The fingerprints of all earlier rounds go to the dedup step.
+4. If the round diff is empty, run no Codex call. Post a short review for the new head that says so
+   and carries the open findings forward.
+
+Inline comments always use the lines of the full PR diff, because GitHub accepts a review comment
+only on a line of the PR's diff.
 
 The verifiers always read the full current tree, so a finding about new code that depends on old code
 is still possible.
 
 ## Pass or fail
 
-- `pull_request` events: after posting, the job fails if the review kept any Important finding or the
-  rule-file gate is not met.
-- `pull_request_review` events: no Codex call. Read the newest v5 marker. The job fails if the marker
-  has `important > 0` or the gate is not met for the current head. If no marker exists for the current
-  head (a review is still running), the job passes and leaves the result to that run.
+The job passes when a person (not a bot) has an `APPROVED` review on the head commit, as the latest
+of their approve, request-changes or dismissed reviews. That approval overrides both checks below.
 
-The `concurrency` group stays, so a new push cancels the review that is in progress.
+Without that approval:
+
+- `pull_request` events: after posting, the job fails if any Important finding is open or the PR
+  changes a rule file.
+- `pull_request_review` events: no Codex call and no AWS credentials. Read the newest v5 marker. The
+  job fails if the marker is not for the head commit, has open Important findings, or the PR changes
+  a rule file. A review that is still running posts its own result later, and the latest check run
+  for the commit is the one that counts.
+
+The `concurrency` group includes the event name, so a new push cancels the review in progress, and a
+review event does not cancel it.
 
 ## Security
 
