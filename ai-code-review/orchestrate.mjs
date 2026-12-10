@@ -1,0 +1,171 @@
+// The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
+import { addedLines, filterDiffText, parseDiff } from './diff.mjs'
+import { capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
+import { decide, hasHumanApproval, latestMarker } from './gate.mjs'
+import { buildReview, withoutInline } from './payload.mjs'
+import { fill, finderFocus } from './prompt.mjs'
+import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
+
+const SOL = 'openai.gpt-6.1-sol'
+const TERRA = 'openai.gpt-6.1-terra'
+
+export const DEPTHS = {
+    quick: { finders: 1, finderModel: TERRA, verifiers: 1, required: 1 },
+    standard: { finders: 2, finderModel: SOL, verifiers: 3, required: 2 },
+    deep: { finders: 4, finderModel: SOL, verifiers: 3, required: 2 },
+}
+export const VERIFIER_MODEL = SOL
+export const BATCH_SIZE = 15
+export const MAX_NITS = 3
+
+async function withRetry(log, label, fn) {
+    try {
+        return await fn()
+    } catch (err) {
+        log(`${label} failed (${err.message}); retrying once`)
+        return fn()
+    }
+}
+
+function chunk(items, size) {
+    const out = []
+    for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
+    return out
+}
+
+const renderFindings = (batch) =>
+    JSON.stringify(
+        batch.map(({ id, file, line, severity, summary, evidence }) => ({ id, file, line, severity, summary, evidence })),
+        null,
+        2,
+    )
+
+async function roundDiffText(ctx, previous, headSha, fullText) {
+    if (!previous) return fullText
+    try {
+        return await ctx.github.diff(previous.head, headSha)
+    } catch (err) {
+        ctx.log(`Could not get the diff since ${previous.head} (${err.message}). Reviewing the full diff.`)
+        return fullText
+    }
+}
+
+async function runFinders(ctx, config, values, notes) {
+    const runs = Array.from({ length: config.finders }, (_, i) =>
+        withRetry(ctx.log, `Finder ${i + 1}`, async () => {
+            const prompt = fill(ctx.templates.finder, { ...values, FOCUS: finderFocus(i, config.finders) })
+            const out = await ctx.codex({ model: config.finderModel, schemaPath: ctx.schemas.finder, prompt })
+            if (!Array.isArray(out?.findings)) throw new Error('output has no findings list')
+            return out.findings
+        }),
+    )
+    const results = await Promise.allSettled(runs)
+    const ok = results.filter((r) => r.status === 'fulfilled')
+    if (!ok.length) throw new Error(`All ${config.finders} finder runs failed: ${results[0].reason.message}`)
+    const failed = results.length - ok.length
+    if (failed) notes.push(`${failed} of ${results.length} finder runs failed, so this review may miss findings.`)
+    const exists = (file) => ctx.readRepoFile(file) !== null
+    return { runs: ok.length, findings: ok.flatMap((r) => r.value).map((f) => validFinding(f, exists)).filter(Boolean) }
+}
+
+async function runVerifiers(ctx, config, values, fresh, recheck) {
+    const items = [
+        ...fresh.map((f, i) => ({ ...f, id: `N${i + 1}` })),
+        ...recheck.map((o, i) => ({
+            ...o,
+            severity: 'important',
+            evidence: 'Reported in an earlier round. Check whether the problem is still in the current code.',
+            id: `P${i + 1}`,
+        })),
+    ]
+    if (!items.length) return { fresh: [], recheck: [] }
+    const batches = chunk(items, BATCH_SIZE)
+    const verdictSets = await Promise.all(
+        Array.from({ length: config.verifiers }, async (_, v) => {
+            const outs = await Promise.all(
+                batches.map((batch, b) =>
+                    withRetry(ctx.log, `Verifier ${v + 1} batch ${b + 1}`, async () => {
+                        const prompt = fill(ctx.templates.verifier, { ...values, FINDINGS: renderFindings(batch) })
+                        const out = await ctx.codex({ model: VERIFIER_MODEL, schemaPath: ctx.schemas.verifier, prompt })
+                        if (!Array.isArray(out?.verdicts)) throw new Error('output has no verdicts list')
+                        return out.verdicts
+                    }),
+                ),
+            )
+            return outs.flat()
+        }),
+    )
+    const kept = tallyVotes(items, verdictSets, config.required)
+    return {
+        fresh: kept.filter((k) => k.id.startsWith('N')).map(({ id, ...finding }) => finding),
+        recheck: kept
+            .filter((k) => k.id.startsWith('P'))
+            .map(({ fingerprint, file, line, summary }) => ({ fingerprint, file, line, summary })),
+    }
+}
+
+async function postReview(ctx, pr, review) {
+    const first = await ctx.github.createReview(pr, review)
+    if (first.ok) return
+    ctx.log(`GitHub refused the inline comments (${first.message}). Posting them in the review body.`)
+    const second = await ctx.github.createReview(pr, withoutInline(review))
+    if (!second.ok) throw new Error(`GitHub refused the review: ${second.message}`)
+}
+
+export async function runReview(ctx) {
+    const pr = ctx.event.pull_request
+    const head = pr.head.sha
+    const reviews = await ctx.github.listReviews(pr.number)
+    const approved = hasHumanApproval(reviews, head)
+    const fullText = await ctx.github.diff(pr.base.sha, head)
+    const full = parseDiff(fullText)
+    const changedFiles = [...full.keys()]
+    const rules = collectRules(changedFiles, ctx.readRepoFile)
+    const ruleChanges = changedRuleFiles(changedFiles, rules.imports)
+    const prior = latestMarker(reviews)
+
+    if (ctx.eventName === 'pull_request_review') {
+        const current = prior?.head === head ? prior : null
+        return decide({ approved, open: current?.open.length ?? 0, ruleChanges, reviewed: Boolean(current) })
+    }
+
+    const config = DEPTHS[ctx.depth]
+    if (!config) throw new Error(`Unknown depth "${ctx.depth}". Use quick, standard or deep.`)
+    const previous = ctx.event.action === 'synchronize' ? prior : null
+    const round = previous ? previous.round + 1 : 1
+    const roundText = filterDiffText(await roundDiffText(ctx, previous, head, fullText), new Set(changedFiles))
+    const roundDiff = parseDiff(roundText)
+    const notes = []
+    let findings = []
+    let stillOpen = previous?.open ?? []
+    let finderRuns = 0
+
+    if (roundDiff.size > 0) {
+        const diffPath = await ctx.writeTemp('round.diff', roundText)
+        const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
+        const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
+        finderRuns = found.runs
+        const fresh = dropRepeats(mergeDuplicates(found.findings), previous?.fingerprints ?? [], addedLines(roundDiff))
+        const recheck = stillOpen.filter((o) => roundDiff.has(o.file))
+        const verified = await runVerifiers(ctx, config, shared, fresh, recheck)
+        findings = capNits(sortBySeverity(verified.fresh), MAX_NITS)
+        stillOpen = [...stillOpen.filter((o) => !roundDiff.has(o.file)), ...verified.recheck]
+    }
+
+    const commentable = new Map([...full].map(([path, f]) => [path, f.commentable]))
+    const { open, review } = buildReview({
+        headSha: head,
+        round,
+        depth: ctx.depth,
+        emptyRound: roundDiff.size === 0,
+        finderRuns,
+        findings,
+        stillOpen,
+        priorFingerprints: previous?.fingerprints ?? [],
+        commentable,
+        ruleChanges,
+        notes,
+    })
+    await postReview(ctx, pr.number, review)
+    return { ...decide({ approved, open: open.length, ruleChanges, reviewed: true }), body: review.body }
+}
