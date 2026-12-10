@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { safeRepoPath } from '../../ai-code-review/paths.mjs'
 import {
+    absorbOpen,
     capNits,
     countBySeverity,
     dropRepeats,
@@ -66,6 +67,16 @@ describe('mergeDuplicates', () => {
         assert.deepEqual(mergeDuplicates([a, b]), [b])
     })
     it('keeps different severities', () => assert.equal(mergeDuplicates([f(), f({ severity: 'nit' })]).length, 2))
+})
+
+describe('absorbOpen', () => {
+    const open = { fingerprint: fingerprint(f()), file: 'src/a.ts', line: 10, summary: 'Null crash' }
+    it('absorbs a matching finding within 3 lines and moves the open line', () => {
+        assert.deepEqual(absorbOpen([f({ line: 13 })], [open]), { findings: [], open: [{ ...open, line: 13 }] })
+    })
+    it('keeps a matching finding more than 3 lines away as a new finding', () => {
+        assert.deepEqual(absorbOpen([f({ line: 40 })], [open]), { findings: [f({ line: 40 })], open: [open] })
+    })
 })
 
 describe('dropRepeats', () => {

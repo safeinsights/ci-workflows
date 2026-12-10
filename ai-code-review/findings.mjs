@@ -46,14 +46,20 @@ export function dropRepeats(findings, priorFingerprints, added) {
 }
 
 // A new Important finding that an open finding already tracks moves that finding's line, so the
-// gate counts the problem once.
+// gate counts the problem once. The open line is current (the recheck gives it), so a match must
+// also be near it: the same wording elsewhere in the file is a different bug.
 export function absorbOpen(findings, open) {
     const updated = open.map((o) => ({ ...o }))
     const kept = []
     for (const f of findings) {
         const match =
             f.severity === 'important' &&
-            updated.find((o) => o.file === f.file && (o.fingerprint === fingerprint(f) || sameProblem(o, f)))
+            updated.find(
+                (o) =>
+                    o.file === f.file &&
+                    Math.abs(o.line - f.line) <= 3 &&
+                    (o.fingerprint === fingerprint(f) || sameProblem(o, f)),
+            )
         if (match) match.line = f.line
         else kept.push(f)
     }

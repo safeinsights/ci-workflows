@@ -157,6 +157,12 @@ bug in code the PR did not change but touches or depends on.
 3. Remove findings whose fingerprint (file + normalized summary) is in the marker of an earlier round,
    unless the finding's line was added in this round. In a full-diff round (see Re-review) every
    known fingerprint is removed, because every PR line counts as added.
+   Trade-off: a finding that was fixed and closed, and that comes back in a full-diff round, is not
+   posted again. The round cannot tell a returned bug from an old line that only shows as added,
+   because it has no diff since the last review. The other choice posts every earlier finding again
+   after each rebase, force-push or re-run, which is more frequent. A returned bug is found again in
+   the next incremental round only if a push changes its line, so a returned Important bug can pass
+   the gate. The person who approves the head commit is the backstop.
 4. Add every open Important finding of the marker, with its stored evidence, for a recheck. This
    costs only verifier calls. When the round diff is empty, no finder runs, but the recheck does.
 5. Send the new and recheck findings, in batches of at most 15, to each verifier. A verifier gets the
@@ -166,8 +172,9 @@ bug in code the PR did not change but touches or depends on.
    summary and the evidence.
 6. Keep findings that the required number of verifiers confirm. A rechecked finding that is not
    confirmed is closed. A confirmed recheck takes the line of the first confirming verdict. A new
-   Important finding that matches a confirmed open finding in the same file (same fingerprint, or
-   summaries that share at least half of their words) is not posted again: it moves the open
+   Important finding that matches a confirmed open finding in the same file, no more than 3 lines
+   from its current line (same fingerprint, or summaries that share at least half of their words),
+   is not posted again: it moves the open
    finding's line, so the gate counts the problem once. Keep at most 3 nits.
 
 If a Codex call fails or its output does not match the schema, the script retries it one time. A
