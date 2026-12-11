@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "line", "reason"],
+        "properties": {
+          "id": { "type": "string" },
+          "line": { "type": "integer" },
+          "verdict": { "type": "string", "enum": ["confirm", "reject"] },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

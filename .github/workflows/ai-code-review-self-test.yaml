@@ -1,0 +1,23 @@
+name: AI code review
+# Reviews this repo's own pull requests, so every change here is also an end-to-end test of the
+# review: the OIDC exchange, this workflow's own checkout, the Bedrock calls and the PR review.
+# Not in self-test.yaml: the pull_request_review trigger, which lets an approval pass this check,
+# would also run every other self-test job on each review.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    uses: ./.github/workflows/ai-code-review.yaml
+    with:
+      depth: quick

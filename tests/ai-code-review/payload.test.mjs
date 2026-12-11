@@ -1,0 +1,89 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { fingerprint } from '../../ai-code-review/findings.mjs'
+import { readMarker } from '../../ai-code-review/marker.mjs'
+import { buildReview, formatCount, withoutInline } from '../../ai-code-review/payload.mjs'
+
+const HEAD = 'c'.repeat(40)
+const imp = { file: 'src/a.ts', line: 5, severity: 'important', summary: 'Crash on null', evidence: 'a.b when a is null' }
+const nit = { file: 'src/a.ts', line: 99, severity: 'nit', summary: 'Typo', evidence: 'teh' }
+const old = { fingerprint: 'f'.repeat(16), file: 'src/z.ts', line: 1, summary: 'Old bug' }
+const input = (over = {}) => ({
+    headSha: HEAD,
+    round: 1,
+    depth: 'standard',
+    emptyRound: false,
+    finderRuns: 2,
+    findings: [imp, nit],
+    stillOpen: [],
+    priorFingerprints: ['0'.repeat(16)],
+    commentable: new Map([['src/a.ts', new Set([5])]]),
+    ruleChanges: [],
+    notes: [],
+    ...over,
+})
+
+describe('formatCount', () => {
+    it('writes the count', () => assert.equal(formatCount({ important: 2, pre_existing: 1, nit: 1 }), '2 important, 1 pre-existing, 1 nit'))
+    it('pluralizes nits', () => assert.equal(formatCount({ important: 0, pre_existing: 0, nit: 0 }), '0 important, 0 pre-existing, 0 nits'))
+})
+
+describe('buildReview', () => {
+    it('puts diff lines inline and other lines in the body', () => {
+        const { review } = buildReview(input())
+        assert.deepEqual(review.comments, [
+            { path: 'src/a.ts', line: 5, side: 'RIGHT', body: '**Important**: Crash on null\n\na.b when a is null' },
+        ])
+        assert.match(review.body, /^### AI code review \(round 1, standard\)\n\n1 important, 0 pre-existing, 1 nit\./)
+        assert.match(review.body, /Outside the diff:\n- \*\*Nit\*\* `src\/a\.ts:99`: Typo/)
+        assert.equal(review.commit_id, HEAD)
+        assert.equal(review.event, 'COMMENT')
+    })
+
+    it('gives the evidence of findings outside the diff', () => {
+        const { review } = buildReview(input({ findings: [{ ...nit, evidence: 'line one\nline two' }] }))
+        assert.match(review.body, /`src\/a\.ts:99`: Typo\n  line one\n  line two\n/)
+    })
+
+    it('cuts the evidence in the marker to 500 characters', () => {
+        const { open } = buildReview(input({ findings: [{ ...imp, evidence: 'x'.repeat(900) }] }))
+        assert.equal(open[0].evidence.length, 500)
+    })
+
+    it('writes a marker with new and still-open Important findings and all fingerprints', () => {
+        const { open, review } = buildReview(input({ stillOpen: [old] }))
+        const marker = readMarker(review.body)
+        assert.deepEqual(open, [
+            { fingerprint: fingerprint(imp), file: 'src/a.ts', line: 5, summary: 'Crash on null', evidence: 'a.b when a is null' },
+            old,
+        ])
+        assert.deepEqual(marker.open, open)
+        assert.deepEqual(marker.fingerprints, ['0'.repeat(16), fingerprint(imp), fingerprint(nit)])
+        assert.match(review.body, /Still open from earlier rounds:\n- \*\*Important\*\* `src\/z\.ts:1`: Old bug/)
+    })
+
+    it('says no issues found', () => {
+        assert.match(buildReview(input({ findings: [] })).review.body, /No issues found\. 2 finder run\(s\)/)
+    })
+
+    it('says there was nothing new to review', () => {
+        assert.match(buildReview(input({ findings: [], emptyRound: true, finderRuns: 0 })).review.body, /No new changes to review/)
+    })
+
+    it('names changed rule files, asks to reconsider from round 4, and adds notes', () => {
+        const { review } = buildReview(input({ ruleChanges: ['REVIEW.md'], round: 4, notes: ['1 of 2 finder runs failed.'] }))
+        assert.match(review.body, /changes review rule files \(`REVIEW\.md`\)/)
+        assert.match(review.body, /review round 4/)
+        assert.match(review.body, /> 1 of 2 finder runs failed\./)
+    })
+})
+
+describe('withoutInline', () => {
+    it('moves comments into the body before the marker', () => {
+        const { review } = buildReview(input())
+        const moved = withoutInline(review)
+        assert.deepEqual(moved.comments, [])
+        assert.match(moved.body, /GitHub refused these as inline comments:\n- `src\/a\.ts:5` \*\*Important\*\*: Crash on null/)
+        assert.deepEqual(readMarker(moved.body), readMarker(review.body))
+    })
+})

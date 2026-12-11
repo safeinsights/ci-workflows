@@ -9,7 +9,7 @@ Shared GitHub Actions workflows for SafeInsights repos. They replace the Jenkins
 | [`trivy-fs.yaml`](.github/workflows/trivy-fs.yaml) | Scans the repo for committed secrets (fails) and misconfigurations (reported) |
 | [`semgrep.yaml`](.github/workflows/semgrep.yaml) | Static analysis (SAST) with Semgrep CE: SafeInsights rules plus registry packs, annotates findings, keeps one PR comment current, fails on ERROR |
 | [`sonarqube.yaml`](.github/workflows/sonarqube.yaml) | Runs a SonarQube scan, optionally with a coverage artifact from another job |
-| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) and keeps one review comment current; skips drafts, bots and PRs from forks |
+| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves |
 | [`jira-ready-pr.yaml`](.github/workflows/jira-ready-pr.yaml) | Sends the Jira card keys of a ready (non-draft) PR to a Jira Automation webhook, which moves the cards to Code Review |
 
 One composite action is meant for callers too:
@@ -76,6 +76,18 @@ v4.0.0 moves the Harbor and cosign secrets out of pull requests' reach:
   looks for secrets in layers, and `trivy-fs.yaml` also scans dependency manifests and lockfiles,
   failing on fixable CRITICAL vulnerabilities (`fail-on-severity`). A repo that passed on v3 can
   gain findings; `trivyignores` accepts specific ones.
+
+### Migrating from v4 to v5
+
+v5.0.0 changes `ai-code-review.yaml` only:
+
+- The `model` input is removed. Use `depth: quick | standard | deep` (default `standard`).
+- The review is a PR review with inline comments, not one issue comment. The v4 comment is left as it is.
+- The job now **fails** while an Important finding is open, or while the PR changes a rule file
+  (`CLAUDE.md`, `AGENTS.md`, `REVIEW.md`, or a file a root rule file imports with `@`). An approval
+  from a person on the head commit makes it pass.
+- Add `synchronize` to the `pull_request` types and add the `pull_request_review: [submitted]` trigger,
+  so pushes get a re-review and an approval updates the check. See "Setting up a caller".
 
 ## `harbor-image.yaml`
 
@@ -282,20 +294,55 @@ the `invisible-unicode` action on this repo and its `node:test` tests. Pushing a
 signing only happen on a caller's `main`, so the first such run is the real test of a change to
 those steps. Locally: `actionlint` from the repo root.
 
+`ai-code-review-unit` runs the `node:test` tests of `ai-code-review/` (`node --test tests/ai-code-review/*.test.mjs`
+locally). `ai-code-review-self-test.yaml` reviews each PR of this repo at `depth: quick`, with the
+same triggers as a caller, so an approval can pass it.
+
 ## `ai-code-review.yaml`
 
-Runs [OpenAI Codex](https://github.com/openai/codex) on a pull request and posts its review as
-one comment from `github-actions[bot]`, edited in place on later runs. Inference runs on Amazon Bedrock
-in the si-devops AWS account: the job exchanges its GitHub OIDC token for
-`github-code-review-bedrock-role` (defined in
-[`iac/github-code-review`](https://github.com/safeinsights/iac/tree/main/github-code-review)) and
-Codex's `amazon-bedrock` provider picks those credentials up from the AWS SDK chain, so there is no
-API key, GitHub App or secret anywhere. The caller's own `GITHUB_TOKEN` fetches the diff and posts
-the comment; Codex never sees it.
+Reviews a pull request with [OpenAI Codex](https://github.com/openai/codex) on Amazon Bedrock and
+posts the result as one PR review from `github-actions[bot]`, with inline comments. Design:
+[`docs/superpowers/specs/2026-12-10-ai-code-review-v5-design.md`](docs/superpowers/specs/2026-12-10-ai-code-review-v5-design.md).
+
+1. **Rules.** The repo under review supplies them: root `CLAUDE.md`, `AGENTS.md` and `REVIEW.md`, the
+   files they import with an `@path` line, and the nearest `REVIEW.md` above each changed file.
+2. **Finders.** Several Codex runs, each with its own focus (logic, security and data, tests and
+   compatibility, concurrency and performance), report findings with a file, line, severity
+   (`important`, `pre_existing`, `nit`) and evidence.
+3. **Verifiers.** Separate runs vote on each finding. A finding is posted only when a majority confirms it.
+4. **Post.** Inline comments on diff lines, other findings in the review body, a count first. A hidden
+   marker keeps the round, the open Important findings and the fingerprints of posted findings.
+5. **Re-review.** On each push only the new changes are reviewed (the full diff after a rebase or
+   force-push), posted findings are not repeated, and the verifiers check each open Important finding
+   again at its current line. From round 4 the review asks the author to reconsider the approach.
 
 | Input | Default | Notes |
 |---|---|---|
-| `model` | `openai.gpt-6.1-sol` | Bedrock Mantle model ID. Sol is the Opus-class model (about $2.20 in / $11 out per million tokens); the role also allows `openai.gpt-6.1-terra`, the Sonnet-class model at about half that |
+| `depth` | `standard` | `quick`: 1 finder on Terra, 1 verifier. `standard`: 2 finders on Sol, 3 verifiers, 2 must agree. `deep`: 4 finders on Sol, 3 verifiers, 2 must agree. Verifiers use Sol. Sol is the Opus-class model (about $2.20 in / $11 out per million tokens); Terra costs about half |
+
+**Pass or fail.** The job fails while an Important finding is open or while the PR changes a rule file.
+An `APPROVED` review on the head commit from a person with write access (owner, member or
+collaborator) overrides both, also when the PR diff is too large to read. A review event runs no Codex and
+assumes no AWS role: it reads the last review and decides again.
+
+### `REVIEW.md`
+
+Optional. Put one at the root, or in a directory for the files below it. Say what failure means there,
+which paths to skip, and how many nits you want. The review reads it from the PR's own merge commit,
+so a change to it is a rule-file change and needs a person's approval.
+
+### Credentials and security
+
+Inference runs in the si-devops AWS account: the job exchanges its GitHub OIDC token for
+`github-code-review-bedrock-role` (defined in
+[`iac/github-code-review`](https://github.com/safeinsights/iac/tree/main/github-code-review)) and
+Codex's `amazon-bedrock` provider picks those credentials up from the AWS SDK chain, so there is no
+API key, GitHub App or secret anywhere. The caller's own `GITHUB_TOKEN` fetches the diffs and posts
+the review from the Node process (`ai-code-review/review.mjs`), which removes it from Codex's
+environment.
+
+The workflow checks out its own `ai-code-review/` scripts at the commit the caller pinned. GitHub has
+no context variable for that commit, so it reads the `job_workflow_sha` claim of the job's OIDC token.
 
 Not reviewed, by design:
 
@@ -312,7 +359,8 @@ and here Codex authenticates with the job's AWS credentials itself. Codex runs i
 sandbox against a checkout that holds no token, with web search off, with only the core environment
 passed to the commands it runs (the AWS session is not in their environment) and under `no_new_privs`
 so `sudo` is inert. The job has `contents: read`, `pull-requests: write`, `id-token: write` only. The
-worst a hostile PR can realistically do is steer the review comment on itself; the credentials Codex
+worst a hostile PR can realistically do is steer its own review, and the rule-file gate makes a person
+look at any change to the rules it is reviewed against; the credentials Codex
 itself holds last an hour and are good for nothing but calling the two allowed models, which the
 budget bounds. (The `GITHUB_ENV` file the credentials step wrote is not on disk either: the runner
 deletes each step's command files when the next step starts.) And anyone able to open such a PR
@@ -322,8 +370,9 @@ their own, so a review steered into exposing the session would gain them nothing
 The Codex CLI version is pinned in the workflow (`CODEX_VERSION`) and bumped by hand, since Dependabot
 does not see npm installs in `run` steps.
 
-Costs: Bedrock tokens per review plus Actions minutes. A monthly Bedrock budget alert in si-devops is
-the backstop, and `concurrency` cancels a superseded review of the same PR.
+Costs: each push runs `finders + verifiers × batches` Codex calls (15 findings per batch), plus
+Actions minutes. A monthly Bedrock budget alert in si-devops is the backstop, and `concurrency` cancels
+a superseded review of the same PR. An approval during a review waits for that review to finish.
 
 ### Setting up a caller
 
@@ -336,7 +385,9 @@ created or renamed since 2026-07-15 present), so a new repo needs no AWS change.
 name: AI code review
 on:
   pull_request:
-    types: [opened, ready_for_review, reopened] # add `synchronize` to re-review on every push (costs more)
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
 permissions:
   contents: read
 jobs:
@@ -345,8 +396,13 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-    uses: safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<commit sha> # v4.1.0
+    uses: safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<commit sha> # v5.0.0
+    with:
+      depth: standard
 ```
+
+To block merges, make `review / review` a required status check in the branch protection of the
+default branch.
 
 ## `jira-ready-pr.yaml`
 
