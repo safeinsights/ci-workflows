@@ -71,7 +71,7 @@ jobs:
           sparse-checkout: ai-code-review
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -85,7 +85,7 @@ jobs:
         run: echo "AWS_SESSION_NAME=ai-code-review-${REPO_NAME:0:42}-$PR" >> "$GITHUB_ENV"
 
       # Review events only decide pass or fail from the last review, so they need no AWS credentials.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: github.event_name == 'pull_request'
         with:
           role-to-assume: arn:aws:iam::432772479668:role/github-code-review-bedrock-role
