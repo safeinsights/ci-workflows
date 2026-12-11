@@ -13,7 +13,7 @@ const diffFor = (path, lines) =>
 
 const bug = { file: 'src/a.ts', line: 1, severity: 'important', summary: 'Crash on null', evidence: 'x.y' }
 const bot = (state) => ({ user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'COMMENTED', body: writeMarker(state) })
-const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, author_association: 'MEMBER', body: '' }
+const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, author_association: 'CONTRIBUTOR', body: '' }
 const verdictsFor = (prompt, verdict) => [...prompt.matchAll(/"id": "(\w+)"/g)].map((m) => ({ id: m[1], verdict, reason: 'r' }))
 
 function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }), verifier, createReview, files, status = 'ahead' } = {}) {
@@ -21,6 +21,7 @@ function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }),
     const prompts = []
     const github = {
         compareStatus: async () => status,
+        permission: async (login) => (login === 'ann' ? 'write' : 'none'),
         listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
         diff: async (base, head) => {
             const key = `${base}...${head}`

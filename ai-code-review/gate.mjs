@@ -2,17 +2,20 @@ import { readMarker } from './marker.mjs'
 
 export const BOT_LOGIN = 'github-actions[bot]'
 const DECIDING = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
-// On a public repo anyone can submit an approval; only people with write access count.
-const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+// On a public repo anyone can submit an approval; only people with write access count. Ask for the
+// permission: author_association shows a private org member as CONTRIBUTOR to GITHUB_TOKEN.
+const WRITE = new Set(['admin', 'maintain', 'write'])
 
-export function hasHumanApproval(reviews, headSha) {
+export async function hasHumanApproval(reviews, headSha, permissionOf) {
     const latest = new Map()
     for (const review of reviews) {
         if (!review.user || review.user.type === 'Bot' || !DECIDING.has(review.state)) continue
-        if (!TRUSTED.has(review.author_association)) continue
         latest.set(review.user.login, review)
     }
-    return [...latest.values()].some((r) => r.state === 'APPROVED' && r.commit_id === headSha)
+    for (const r of latest.values()) {
+        if (r.state === 'APPROVED' && r.commit_id === headSha && WRITE.has(await permissionOf(r.user.login))) return true
+    }
+    return false
 }
 
 export function latestMarker(reviews) {

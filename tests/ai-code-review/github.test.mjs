@@ -43,6 +43,20 @@ describe('createGitHub', () => {
         assert.equal(calls[1].url, 'https://api.github.com/repos/o/r/pulls/7/reviews?per_page=100&page=2')
     })
 
+    it('reads the repo permission of a user, and none for a user who is not a collaborator', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: { permission: 'write' } }, { status: 404, body: 'not a collaborator' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal(await gh.permission('ann'), 'write')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/collaborators/ann/permission')
+        assert.equal(await gh.permission('bob'), 'none')
+    })
+
+    it('throws for a failed permission read', async () => {
+        const { fetchImpl } = fakeFetch([{ status: 403, body: 'forbidden' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        await assert.rejects(gh.permission('ann'), GitHubError)
+    })
+
     it('posts a review and reports a 422 without throwing', async () => {
         const { calls, fetchImpl } = fakeFetch([{ status: 200, body: {} }, { status: 422, body: 'line not in diff' }, { status: 500, body: 'x' }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })

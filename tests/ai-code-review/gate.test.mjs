@@ -5,33 +5,39 @@ import { writeMarker } from '../../ai-code-review/marker.mjs'
 
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
-const person = (login, state, commit_id = HEAD, author_association = 'MEMBER') => ({
+// author_association is what the token can see, so a private org member shows as CONTRIBUTOR.
+const person = (login, state, commit_id = HEAD, author_association = 'CONTRIBUTOR') => ({
     user: { login, type: 'User' },
     state,
     commit_id,
     author_association,
     body: '',
 })
+const permissions = { ann: 'write', owner: 'admin', lead: 'maintain', reader: 'read' }
+const permissionOf = async (login) => permissions[login] ?? 'none'
+const approved = (reviews) => hasHumanApproval(reviews, HEAD, permissionOf)
 
 describe('hasHumanApproval', () => {
-    it('is true for a person who approved the head commit', () => {
-        assert.equal(hasHumanApproval([person('ann', 'APPROVED')], HEAD), true)
+    it('is true for a person with write access who approved the head commit', async () => {
+        assert.equal(await approved([person('ann', 'APPROVED')]), true)
     })
-    it('ignores an approval of an older commit', () => {
-        assert.equal(hasHumanApproval([person('ann', 'APPROVED', OLD)], HEAD), false)
+    it('ignores an approval of an older commit', async () => {
+        assert.equal(await approved([person('ann', 'APPROVED', OLD)]), false)
     })
-    it('ignores bots', () => {
-        assert.equal(hasHumanApproval([{ ...person('dependabot[bot]', 'APPROVED'), user: { login: 'dependabot[bot]', type: 'Bot' } }], HEAD), false)
+    it('ignores bots', async () => {
+        assert.equal(await approved([{ ...person('ann', 'APPROVED'), user: { login: 'ann', type: 'Bot' } }]), false)
     })
-    it('ignores approvals from people without write access to the repo', () => {
-        assert.equal(hasHumanApproval([person('stranger', 'APPROVED', HEAD, 'NONE')], HEAD), false)
-        assert.equal(hasHumanApproval([person('past', 'APPROVED', HEAD, 'CONTRIBUTOR')], HEAD), false)
-        assert.equal(hasHumanApproval([person('owner', 'APPROVED', HEAD, 'OWNER')], HEAD), true)
-        assert.equal(hasHumanApproval([person('collab', 'APPROVED', HEAD, 'COLLABORATOR')], HEAD), true)
+    it('counts write, maintain and admin, whatever author_association says', async () => {
+        assert.equal(await approved([person('owner', 'APPROVED', HEAD, 'NONE')]), true)
+        assert.equal(await approved([person('lead', 'APPROVED')]), true)
     })
-    it('uses the latest deciding review of each person', () => {
-        assert.equal(hasHumanApproval([person('ann', 'APPROVED'), person('ann', 'CHANGES_REQUESTED')], HEAD), false)
-        assert.equal(hasHumanApproval([person('ann', 'APPROVED'), person('ann', 'COMMENTED')], HEAD), true)
+    it('ignores approvals from people without write access to the repo', async () => {
+        assert.equal(await approved([person('reader', 'APPROVED', HEAD, 'MEMBER')]), false)
+        assert.equal(await approved([person('stranger', 'APPROVED')]), false)
+    })
+    it('uses the latest deciding review of each person', async () => {
+        assert.equal(await approved([person('ann', 'APPROVED'), person('ann', 'CHANGES_REQUESTED')]), false)
+        assert.equal(await approved([person('ann', 'APPROVED'), person('ann', 'COMMENTED')]), true)
     })
 })
 

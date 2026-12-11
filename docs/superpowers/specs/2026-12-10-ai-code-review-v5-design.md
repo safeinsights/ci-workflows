@@ -227,8 +227,8 @@ is still possible.
 
 ## Pass or fail
 
-The job passes when a person (not a bot) with write access (`author_association` `OWNER`, `MEMBER`
-or `COLLABORATOR`) has an `APPROVED` review on the head commit, as the latest of their approve,
+The job passes when a person (not a bot) with write access (the collaborator permission API returns
+`admin`, `maintain` or `write`) has an `APPROVED` review on the head commit, as the latest of their approve,
 request-changes or dismissed reviews. That approval overrides both checks below. The `pull_request`
 run reads the approvals again after it posts, so an approval given during the run counts. If the PR
 diff cannot be read (for example a PR too large for the compare API), the job fails with no review

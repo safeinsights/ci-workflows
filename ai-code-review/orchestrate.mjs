@@ -155,7 +155,8 @@ export async function runReview(ctx) {
     const pr = ctx.event.pull_request
     const head = pr.head.sha
     const reviews = await ctx.github.listReviews(pr.number)
-    const approved = hasHumanApproval(reviews, head)
+    const permissionOf = (login) => ctx.github.permission(login)
+    const approved = await hasHumanApproval(reviews, head, permissionOf)
     if (ctx.eventName === 'pull_request_review' && approved) {
         return decide({ approved, open: 0, ruleChanges: [], reviewed: true })
     }
@@ -225,6 +226,6 @@ export async function runReview(ctx) {
     })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
-    const approvedNow = hasHumanApproval(await ctx.github.listReviews(pr.number), head)
+    const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
     return { ...decide({ approved: approvedNow, open: open.length, ruleChanges, reviewed: true }), body: review.body }
 }

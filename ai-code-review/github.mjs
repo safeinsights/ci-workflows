@@ -41,6 +41,14 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             }
         },
 
+        // 404 means the user is not a collaborator.
+        async permission(login) {
+            const res = await request(`/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`)
+            if (res.status === 404) return 'none'
+            if (!res.ok) await fail(res, `Reading the permission of ${login}`)
+            return (await res.json()).permission
+        },
+
         async createReview(pr, review) {
             const res = await request(`/repos/${repo}/pulls/${pr}/reviews`, { method: 'POST', body: review })
             if (res.status === 422) return { ok: false, message: await res.text() }
