@@ -58,7 +58,6 @@ jobs:
       cancel-in-progress: true
     env:
       PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-      DECISION_FILE: ${{ runner.temp }}/decision/ai-code-review-decision.json
     steps:
       - name: Find this workflow's commit
         id: self
@@ -94,6 +93,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.self.outputs.sha }}
+          DECISION_FILE: ${{ runner.temp }}/decision/ai-code-review-decision.json
         run: |
           gh attestation verify "$DECISION_FILE" \
             --repo "$GITHUB_REPOSITORY" \
@@ -130,6 +130,7 @@ jobs:
         if: steps.download.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          DECISION_FILE: ${{ runner.temp }}/decision/ai-code-review-decision.json
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           MODE: ${{ inputs.mode }}
           DEPTH: ${{ inputs.depth }}
