@@ -35,6 +35,18 @@ describe('protectedHits', () => {
     it('returns each path once', () => {
         assert.deepEqual(protectedHits(['.github/a', '.github/a'], []), ['.github/a'])
     })
+    it('protects lockfiles at any depth, submodules, tool versions and Codex config', () => {
+        const paths = [
+            'apps/web/pnpm-lock.yaml',
+            'package-lock.json',
+            'x/yarn.lock',
+            '.gitmodules',
+            '.nvmrc',
+            'a/.tool-versions',
+            '.codex/config.toml',
+        ]
+        assert.deepEqual(protectedHits(paths, []), paths)
+    })
 })
 
 describe('parseGlobs', () => {

@@ -26,6 +26,7 @@ const pullAt = (sha) => ({
     head: { sha },
     base: { ref: 'main', repo: { default_branch: 'main' } },
     labels: [],
+    changed_files: 1,
 })
 const rule = {
     type: 'pull_request',

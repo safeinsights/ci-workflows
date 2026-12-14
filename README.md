@@ -485,8 +485,12 @@ write) and Metadata (read), and the organization permission Members (read). Its 
 secrets `AI_REVIEW_APP_ID` and `AI_REVIEW_APP_PRIVATE_KEY`.
 
 Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
-`**/REVIEW.md`, `**/package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `**/.npmrc`,
+`**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`, `**/yarn.lock`,
+`pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`, `.codex/**`,
 `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
+
+Limit: the commit check uses the GitHub account that GitHub links to each commit email. GitHub does
+not verify that email, so a person with write access can make a commit look like a member's.
 
 A repo can replace the default risk guide with `.github/ai-review-risk.md`, which is read from the
 PR's base commit.

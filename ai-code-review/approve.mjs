@@ -41,6 +41,10 @@ export function evaluate(facts) {
     if (humanDecided(reviews, pull.head.sha)) return fail(4, 'A person has already approved or requested changes.')
     if (membership?.startsWith('The author')) return fail(5, membership)
     if (membership) return fail(6, membership)
+    // The files API stops at 3000 entries; a protected path past the cut must not go unseen.
+    if (files.length !== pull.changed_files) {
+        return fail(7, `GitHub listed ${files.length} of the ${pull.changed_files} changed files, so protected paths cannot be checked.`)
+    }
     const hits = protectedHits(changedPaths(files), extraProtected)
     if (hits.length) return fail(7, `The PR changes protected paths: ${hits.join(', ')}.`)
     if (d.ruleChanges.length) return fail(7, `The PR changes review rule files: ${d.ruleChanges.join(', ')}.`)

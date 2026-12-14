@@ -240,15 +240,17 @@ first one that fails. The report names that rule.
 5. The author is a member of the `safeinsights` org (see Membership).
 6. Every commit in the PR passes the commit check (see Membership).
 7. The PR changes no rule file, no built-in protected path and no path in `protected-paths`.
-   `ruleChanges` in the decision must also be empty.
+   `ruleChanges` in the decision must also be empty. The file list must be complete: when the API
+   lists fewer files than the PR's `changed_files` (it stops at 3000), the rule fails.
 8. The PR changes at most `max-changed-lines` lines (additions plus deletions).
 9. `openImportant` and `openPreExisting` are both 0.
 10. `judge.impact` is `low`.
 11. The repo settings are in place (see Repo settings).
 
 Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`,
-`**/AGENTS.md`, `**/REVIEW.md`, `**/package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-`**/.npmrc`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
+`**/AGENTS.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
+`**/yarn.lock`, `pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`,
+`.codex/**`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
 
 A rule file that a root rule file imports with `@` is a rule file too. The decision's `ruleChanges`
 covers these, because only the review job reads the rule files.
@@ -275,6 +277,9 @@ reasons. The job summary has the same text.
 - A membership request that fails (network, rate limit, any status other than 204 or 404) counts as
   "not a member".
 - A PR with more than 250 commits fails the rule: the API lists at most 250.
+- Limit: GitHub links a commit to an account by the email in the commit, and does not verify it. A
+  person with write access can push a commit with a member's email, and the check passes. Only
+  required signed commits close this gap.
 
 ## Findings that block
 

@@ -24,6 +24,7 @@ const pull = {
     head: { sha: HEAD },
     base: { ref: 'main', repo: { default_branch: 'main' } },
     labels: [],
+    changed_files: 1,
 }
 const facts = {
     decision,
@@ -78,6 +79,9 @@ describe('evaluate', () => {
     })
     it('rule 8: refuses a PR over the size limit', () => {
         assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 300, deletions: 101 }] }), 8)
+    })
+    it('rule 7: refuses a file list that the API cut off', () => {
+        assert.equal(ruleOf({ pull: { ...pull, changed_files: 3001 } }), 7)
     })
     it('rule 9: refuses open Important or Pre-existing findings', () => {
         assert.equal(ruleOf({ decision: { ...decision, openImportant: 1 } }), 9)
