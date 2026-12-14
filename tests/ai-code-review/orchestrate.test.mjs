@@ -16,10 +16,24 @@ const bot = (state) => ({ user: { login: 'github-actions[bot]', type: 'Bot' }, s
 const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, author_association: 'CONTRIBUTOR', body: '' }
 const verdictsFor = (prompt, verdict) => [...prompt.matchAll(/"id": "(\w+)"/g)].map((m) => ({ id: m[1], verdict, reason: 'r' }))
 
-function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }), verifier, createReview, files, status = 'ahead' } = {}) {
+function setup({
+    reviews = [],
+    diffs = {},
+    finder = () => ({ findings: [bug] }),
+    verifier,
+    createReview,
+    files,
+    status = 'ahead',
+    judge,
+    guideText = null,
+} = {}) {
     const posted = []
     const prompts = []
     const github = {
+        fileAt: async () => {
+            if (guideText instanceof Error) throw guideText
+            return guideText
+        },
         compareStatus: async () => status,
         permission: async (login) => (login === 'ann' ? 'write' : 'none'),
         listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
@@ -31,12 +45,15 @@ function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }),
         createReview: createReview ?? (async (_pr, review) => (posted.push(review), { ok: true })),
     }
     const confirmAll = ({ prompt }) => ({ verdicts: verdictsFor(prompt, 'confirm') })
+    const lowJudge = () => ({ impact: 'low', reach: ['one screen'], reasons: 'small' })
     const codex = async (call) => {
         prompts.push(call)
-        return call.schemaPath === 'finder.json' ? finder(call) : (verifier ?? confirmAll)(call)
+        if (call.schemaPath === 'finder.json') return finder(call)
+        if (call.schemaPath === 'judge.json') return (judge ?? lowJudge)(call)
+        return (verifier ?? confirmAll)(call)
     }
     const repoFiles = files ?? { 'src/a.ts': 'code', 'src/b.ts': 'code', 'REVIEW.md': 'rules' }
-    const ctx = (eventName, action) => ({
+    const ctx = (eventName, action, { judging = false } = {}) => ({
         event: { action, pull_request: { number: 7, title: 'T', body: 'D', base: { sha: BASE }, head: { sha: HEAD } } },
         eventName,
         repo: 'o/r',
@@ -45,8 +62,9 @@ function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }),
         codex,
         readRepoFile: (p) => repoFiles[p] ?? null,
         writeTemp: (name) => `/tmp/${name}`,
-        templates: { finder: 'F {{FOCUS}} {{RULES}}', verifier: 'V {{FINDINGS}}' },
-        schemas: { finder: 'finder.json', verifier: 'verifier.json' },
+        judge: judging,
+        templates: { finder: 'F {{FOCUS}} {{RULES}}', verifier: 'V {{FINDINGS}}', judge: 'J {{GUIDE}} {{DIFF_PATH}}' },
+        schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
     return { ctx, posted, prompts }
@@ -349,5 +367,52 @@ describe('runReview on pull_request_review', () => {
         const open = [{ fingerprint: 'f'.repeat(16), file: 'src/a.ts', line: 1, summary: 'Old' }]
         const s = setup({ diffs, reviews: [bot({ head: HEAD, round: 1, open, fingerprints: [] }), approval] })
         assert.equal((await runReview(s.ctx('pull_request_review', 'submitted'))).pass, true)
+    })
+})
+
+describe('runReview with the judge', () => {
+    const fullOnlyA = { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
+    const clean = { diffs: fullOnlyA, finder: () => ({ findings: [] }) }
+
+    it('runs no judge and returns no decision when judging is off', async () => {
+        const s = setup(clean)
+        const result = await runReview(s.ctx('pull_request', 'opened'))
+        assert.equal(countOf(s.prompts, 'judge.json'), 0)
+        assert.equal(result.decision, null)
+    })
+
+    it('judges the full diff with the default guide and returns a decision', async () => {
+        const s = setup(clean)
+        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.equal(countOf(s.prompts, 'judge.json'), 3)
+        const judgePrompt = s.prompts.find((p) => p.schemaPath === 'judge.json').prompt
+        assert.match(judgePrompt, /`low`: a bug stays inside one screen/)
+        assert.match(judgePrompt, /\/tmp\/full\.diff/)
+        assert.equal(result.decision.judge.impact, 'low')
+        assert.equal(result.decision.head, HEAD)
+        assert.equal(result.decision.pr, 7)
+        assert.match(s.posted[0].body, /Risk: low \(judges: low, low, low; default guide\)\./)
+    })
+
+    it('uses the repo guide when the base commit has one', async () => {
+        const s = setup({ ...clean, guideText: 'REPO GUIDE' })
+        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.match(s.prompts.find((p) => p.schemaPath === 'judge.json').prompt, /REPO GUIDE/)
+        assert.equal(result.decision.judge.guide, 'repo')
+    })
+
+    it('skips the judge when a blocking finding is open', async () => {
+        const pre = { ...bug, severity: 'pre_existing' }
+        const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
+        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.equal(countOf(s.prompts, 'judge.json'), 0)
+        assert.equal(result.decision.judge.guide, 'skipped')
+        assert.equal(result.decision.openPreExisting, 1)
+    })
+
+    it('returns no decision on a review event', async () => {
+        const s = setup({ ...clean, reviews: [approval] })
+        const result = await runReview(s.ctx('pull_request_review', 'submitted', { judging: true }))
+        assert.equal(result.decision ?? null, null)
     })
 })

@@ -2,11 +2,13 @@ name: AI code review
 
 # Reviews a pull request with OpenAI Codex on Amazon Bedrock: parallel finders report findings, a
 # separate group of verifiers votes on each one, and the confirmed findings are posted as one PR review
-# with inline comments. The repo under review supplies the rules (CLAUDE.md, AGENTS.md, REVIEW.md). See
-# docs/superpowers/specs/2026-12-10-ai-code-review-v5-design.md.
+# with inline comments. The repo under review supplies the rules (CLAUDE.md, AGENTS.md, REVIEW.md). With
+# judge on, three judges also rate the risk, and a signed decision file goes to ai-code-review-act.yaml.
+# See docs/superpowers/specs/2026-12-10-ai-code-review-v5-design.md and 2026-12-14-ai-code-review-v6-design.md.
 #
-# The calling job must grant `contents: read`, `pull-requests: write` (the review) and `id-token: write`
-# (the OIDC token: AWS credentials, and this workflow's own commit). No secrets.
+# The calling job must grant `contents: read`, `pull-requests: write` (the review), `id-token: write` (the
+# OIDC token: AWS credentials, this workflow's own commit, and the signature) and `attestations: write`
+# (the signed decision file). No secrets.
 on:
   workflow_call:
     inputs:
@@ -14,6 +16,10 @@ on:
         description: quick (1 finder on GPT-6.1 Terra, 1 verifier), standard (2 finders, 3 verifiers, majority) or deep (4 finders, 3 verifiers, majority). Verifiers use GPT-6.1 Sol.
         type: string
         default: standard
+      judge:
+        description: Run the three-judge risk vote and write the signed decision file that ai-code-review-act.yaml reads.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +38,7 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
+      attestations: write
     # One group for both events. A new push cancels the review in progress. A review event (an
     # approval) waits for a running review and then reads its marker, so its result is the newer one.
     concurrency:
@@ -133,8 +140,28 @@ jobs:
 
       # review.mjs keeps GH_TOKEN in its own process and removes it from the environment of Codex.
       - name: Review the PR
+        id: review
         env:
           GH_TOKEN: ${{ github.token }}
           CODEX_HOME: ${{ runner.temp }}/codex-home
           DEPTH: ${{ inputs.depth }}
+          JUDGE: ${{ inputs.judge }}
+          DECISION_PATH: ${{ runner.temp }}/ai-code-review-decision/ai-code-review-decision.json
         run: node .ai-code-review-tooling/ai-code-review/review.mjs
+
+      # The signature names this workflow and its commit, so ai-code-review-act.yaml can tell this file
+      # from one that a changed caller uploads.
+      - name: Sign the decision
+        if: steps.review.outputs.decision == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/ai-code-review-decision/ai-code-review-decision.json
+
+      - name: Upload the decision
+        if: steps.review.outputs.decision == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ai-code-review-decision
+          path: ${{ runner.temp }}/ai-code-review-decision/ai-code-review-decision.json
+          retention-days: 7
+          if-no-files-found: error

@@ -1,7 +1,10 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
+import { buildDecision } from './decision.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { loadGuide } from './guide.mjs'
+import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
 import { buildReview, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
@@ -143,6 +146,24 @@ async function postReview(ctx, pr, review) {
     if (!second.ok) throw new Error(`GitHub refused the review: ${second.message}`)
 }
 
+// The judge is skipped when approval is impossible anyway, to save the model calls.
+async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
+    if (open.length || ruleChanges.length) {
+        return skippedJudgement('Not judged: findings or rule-file changes block approval.')
+    }
+    const guide = await loadGuide(ctx.github, pr.base.sha)
+    const diffPath = await ctx.writeTemp('full.diff', fullText)
+    const values = {
+        PR: pr.number,
+        REPO: ctx.repo,
+        TITLE: pr.title ?? '',
+        DESCRIPTION: pr.body ?? '',
+        DIFF_PATH: diffPath,
+        RULES: renderRules(rules),
+    }
+    return runJudges(ctx, values, guide)
+}
+
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
     const head = pr.head.sha
@@ -203,7 +224,7 @@ export async function runReview(ctx) {
     }
 
     const commentable = new Map([...full].map(([path, f]) => [path, f.commentable]))
-    const { open, review } = buildReview({
+    const reviewInput = {
         headSha: head,
         round,
         depth: ctx.depth,
@@ -215,9 +236,16 @@ export async function runReview(ctx) {
         commentable,
         ruleChanges,
         notes,
-    })
+    }
+    // buildReview gives the open list that the judge and the decision need; the risk line is added after.
+    const { open } = buildReview(reviewInput)
+    const judgement = ctx.judge ? await judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) : null
+    const { review } = buildReview({ ...reviewInput, risk: judgement ? riskLine(judgement) : null })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
-    return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
+    const decision = judgement
+        ? buildDecision({ repo: ctx.repo, pr: pr.number, head, base: pr.base.sha, depth: ctx.depth, round, open, ruleChanges, judgement })
+        : null
+    return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body, decision }
 }
