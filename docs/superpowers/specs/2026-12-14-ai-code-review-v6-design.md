@@ -235,8 +235,8 @@ first one that fails. The report names that rule.
    `depth` is the act job's `depth`.
 2. `head` is the PR's current head commit. A newer push gets its own run.
 3. The PR is open, is not a draft, targets the default branch and has no `ai-hold` label.
-4. No person has a review on the head commit whose latest state is `APPROVED` or
-   `CHANGES_REQUESTED`. When a person has already decided, the bot does nothing.
+4. No person's latest decision is `CHANGES_REQUESTED` (on any commit), or `APPROVED` on the head
+   commit. When a person has already decided, the bot does nothing.
 5. The author is a member of the `safeinsights` org (see Membership).
 6. Every commit in the PR passes the commit check (see Membership).
 7. The PR changes no rule file, no built-in protected path and no path in `protected-paths`.
