@@ -35,6 +35,21 @@ describe('createGitHub', () => {
         await assert.rejects(gh.diff('x', 'y'), (err) => err instanceof GitHubError && err.status === 404)
     })
 
+    it('reads a file at a ref as raw text, and returns null for 404', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: 'guide text' }, { status: 404, body: 'nope' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal(await gh.fileAt('.github/ai-review-risk.md', 'b1'), 'guide text')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/contents/.github/ai-review-risk.md?ref=b1')
+        assert.equal(calls[0].init.headers.accept, 'application/vnd.github.raw+json')
+        assert.equal(await gh.fileAt('x.md', 'b1'), null)
+    })
+
+    it('throws for a file read that fails with another status', async () => {
+        const { fetchImpl } = fakeFetch([{ status: 500, body: 'boom' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        await assert.rejects(gh.fileAt('x.md', 'b1'), (err) => err instanceof GitHubError && err.status === 500)
+    })
+
     it('reads every page of reviews', async () => {
         const page1 = Array.from({ length: 100 }, (_, i) => ({ id: i }))
         const { calls, fetchImpl } = fakeFetch([{ body: page1 }, { body: [{ id: 100 }] }])

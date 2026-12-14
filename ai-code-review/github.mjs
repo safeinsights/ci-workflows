@@ -55,5 +55,16 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             if (!res.ok) await fail(res, 'Posting the review')
             return { ok: true }
         },
+
+        // null when the file does not exist at that ref.
+        async fileAt(path, ref) {
+            const encoded = path.split('/').map(encodeURIComponent).join('/')
+            const res = await request(`/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, {
+                accept: 'application/vnd.github.raw+json',
+            })
+            if (res.status === 404) return null
+            if (!res.ok) await fail(res, `Reading ${path} at ${ref}`)
+            return res.text()
+        },
     }
 }
