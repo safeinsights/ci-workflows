@@ -1,0 +1,50 @@
+import { fill } from './prompt.mjs'
+import { withRetry } from './retry.mjs'
+
+export const JUDGES = 3
+export const JUDGE_MODEL = 'openai.gpt-6.1-sol'
+export const LEVELS = ['low', 'medium', 'high']
+
+const isLevel = (v) => LEVELS.includes(v)
+
+// Low only by a unanimous vote; any doubt moves the PR to a person.
+export function combineVotes(votes) {
+    if (votes.length !== JUDGES || !votes.every(isLevel)) return 'unknown'
+    return votes.reduce((a, b) => (LEVELS.indexOf(b) > LEVELS.indexOf(a) ? b : a), 'low')
+}
+
+export function skippedJudgement(reasons) {
+    return { impact: 'unknown', guide: 'skipped', votes: [], reach: [], reasons }
+}
+
+function validJudge(out) {
+    if (!isLevel(out?.impact)) throw new Error('output has no valid impact')
+    if (!Array.isArray(out.reach) || !out.reach.every((r) => typeof r === 'string')) throw new Error('output has no reach list')
+    if (typeof out.reasons !== 'string') throw new Error('output has no reasons')
+    return out
+}
+
+export async function runJudges(ctx, values, guide) {
+    if (guide.source === 'unreadable') {
+        return { impact: 'unknown', guide: 'unreadable', votes: [], reach: [], reasons: 'The risk guide could not be read.' }
+    }
+    const prompt = fill(ctx.templates.judge, { ...values, GUIDE: guide.text })
+    const results = await Promise.allSettled(
+        Array.from({ length: JUDGES }, (_, i) =>
+            withRetry(ctx.log, `Judge ${i + 1}`, async () =>
+                validJudge(await ctx.codex({ model: JUDGE_MODEL, schemaPath: ctx.schemas.judge, prompt })),
+            ),
+        ),
+    )
+    const outs = results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+    const votes = outs.map((o) => o.impact)
+    const impact = outs.length === JUDGES ? combineVotes(votes) : 'unknown'
+    const worst = outs.reduce((a, b) => (!a || LEVELS.indexOf(b.impact) > LEVELS.indexOf(a.impact) ? b : a), null)
+    const reasons = outs.length === JUDGES ? worst.reasons : `${JUDGES - outs.length} of ${JUDGES} judge runs failed.`
+    return { impact, guide: guide.source, votes, reach: worst?.reach ?? [], reasons }
+}
+
+export function riskLine(j) {
+    if (j.guide === 'skipped') return `Risk: not judged. ${j.reasons}`
+    return `Risk: ${j.impact} (judges: ${j.votes.join(', ') || 'none'}; ${j.guide} guide).`
+}

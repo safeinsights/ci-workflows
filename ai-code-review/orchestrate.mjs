@@ -4,6 +4,7 @@ import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tall
 import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { buildReview, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
+import { withRetry } from './retry.mjs'
 import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
 
 const SOL = 'openai.gpt-6.1-sol'
@@ -17,15 +18,6 @@ export const DEPTHS = {
 export const VERIFIER_MODEL = SOL
 export const BATCH_SIZE = 15
 export const MAX_NITS = 3
-
-async function withRetry(log, label, fn) {
-    try {
-        return await fn()
-    } catch (err) {
-        log(`${label} failed (${err.message}); retrying once`)
-        return fn()
-    }
-}
 
 function chunk(items, size) {
     const out = []
