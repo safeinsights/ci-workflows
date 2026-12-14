@@ -10,6 +10,7 @@ Shared GitHub Actions workflows for SafeInsights repos. They replace the Jenkins
 | [`semgrep.yaml`](.github/workflows/semgrep.yaml) | Static analysis (SAST) with Semgrep CE: SafeInsights rules plus registry packs, annotates findings, keeps one PR comment current, fails on ERROR |
 | [`sonarqube.yaml`](.github/workflows/sonarqube.yaml) | Runs a SonarQube scan, optionally with a coverage artifact from another job |
 | [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves |
+| [`ai-code-review-act.yaml`](.github/workflows/ai-code-review-act.yaml) | Runs on `workflow_run` after the review; when the signed decision says low risk with no blocking findings and the author and commits are `safeinsights` members, approves and merges the PR with a GitHub App (`mode: observe` only reports) |
 | [`jira-ready-pr.yaml`](.github/workflows/jira-ready-pr.yaml) | Sends the Jira card keys of a ready (non-draft) PR to a Jira Automation webhook, which moves the cards to Code Review |
 
 One composite action is meant for callers too:
@@ -76,6 +77,17 @@ v4.0.0 moves the Harbor and cosign secrets out of pull requests' reach:
   looks for secrets in layers, and `trivy-fs.yaml` also scans dependency manifests and lockfiles,
   failing on fixable CRITICAL vulnerabilities (`fail-on-severity`). A repo that passed on v3 can
   gain findings; `trivyignores` accepts specific ones.
+
+### Migrating from v5 to v6
+
+v6.0.0 changes `ai-code-review.yaml` and adds `ai-code-review-act.yaml`:
+
+- The review keeps Pre-existing findings open and rechecks them in each round. They block the
+  approver, not the check.
+- New input `judge` (default `false`): three judges rate the risk of the PR, and the job writes a
+  signed decision file for `ai-code-review-act.yaml`.
+- The review caller must grant `attestations: write`, or GitHub refuses the run.
+- New workflow `ai-code-review-act.yaml`. See its section below.
 
 ### Migrating from v4 to v5
 
@@ -403,6 +415,90 @@ jobs:
 
 To block merges, make `review / review` a required status check in the branch protection of the
 default branch.
+
+## `ai-code-review-act.yaml`
+
+Approves and merges a PR with a GitHub App when the review judged it low-risk. Design:
+[`docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md`](docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md).
+
+The review workflow runs on `pull_request`, which the PR controls, so it holds no App key. It writes a
+decision file and signs it with GitHub artifact attestations. This workflow runs on `workflow_run`,
+from the default branch, and uses the file only when its signature names `ai-code-review.yaml` at
+this workflow's own commit. It then checks, without a model: org membership of the author and of every
+commit, protected paths, size, open findings, the judged impact, and the repo settings. With
+`mode: enforce` it approves the judged head commit and turns on auto-merge. With `mode: observe` it
+only keeps one PR comment up to date with what it would do.
+
+Review caller (set `judge: true` and grant `attestations: write`):
+
+```yaml
+name: AI code review
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+    pull_request_review:
+        types: [submitted]
+jobs:
+    review:
+        permissions:
+            contents: read
+            pull-requests: write
+            id-token: write
+            attestations: write
+        uses: safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<sha> # v6.0.0
+        with:
+            depth: standard
+            judge: true
+```
+
+Act caller (pin the **same** SHA as the review caller, or the signature check fails):
+
+```yaml
+name: AI code review act
+on:
+    workflow_run:
+        workflows: [AI code review]
+        types: [completed]
+jobs:
+    act:
+        permissions:
+            actions: read
+            attestations: read
+            contents: read
+            id-token: write
+        uses: safeinsights/ci-workflows/.github/workflows/ai-code-review-act.yaml@<same sha> # v6.0.0
+        with:
+            mode: observe # observe | enforce
+            depth: standard
+            protected-paths: >-
+                src/database/migrations/** src/lib/permissions.ts src/lib/routes/definitions.ts
+            max-changed-lines: 400
+        secrets:
+            app-id: ${{ secrets.AI_REVIEW_APP_ID }}
+            app-private-key: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+```
+
+`workflows: [AI code review]` must match the `name:` of the review caller.
+
+The GitHub App needs the repository permissions Pull requests (read and write), Contents (read and
+write) and Metadata (read), and the organization permission Members (read). Its ID and key are the org
+secrets `AI_REVIEW_APP_ID` and `AI_REVIEW_APP_PRIVATE_KEY`.
+
+Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
+`**/REVIEW.md`, `**/package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `**/.npmrc`,
+`**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
+
+A repo can replace the default risk guide with `.github/ai-review-risk.md`, which is read from the
+PR's base commit.
+
+Before `mode: enforce`, the repo needs:
+
+- `allow_auto_merge` on.
+- A ruleset on the default branch whose `pull_request` rule requires at least 1 approval, dismisses
+  stale approvals on push, and requires code owner review. The approver reports "Needs a person: rule
+  11" until these are in place.
+- A `CODEOWNERS` that names people for the protected paths only. A `*` line makes every PR need a
+  person, so the App's approval is never enough.
 
 ## `jira-ready-pr.yaml`
 

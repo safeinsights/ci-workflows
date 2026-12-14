@@ -1,0 +1,138 @@
+name: AI code review act
+
+# Approves and merges a PR that ai-code-review.yaml judged low-risk, with a GitHub App token. The caller
+# runs it on workflow_run, so GitHub runs it from the default branch and a PR cannot change it. It uses
+# the review's decision file only when the file's signature names ai-code-review.yaml at this
+# workflow's own commit. See docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md.
+#
+# The calling job must grant actions: read (the artifact of the review run), attestations: read,
+# contents: read and id-token: write (this workflow's own commit).
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: observe (report only) or enforce (approve and merge)
+        type: string
+        default: observe
+      depth:
+        description: The review depth that a decision must have
+        type: string
+        default: standard
+      protected-paths:
+        description: Space-separated globs that always need a person, added to the built-in list
+        type: string
+        default: ''
+      max-changed-lines:
+        description: PRs with more added plus removed lines always need a person
+        type: number
+        default: 400
+    secrets:
+      app-id:
+        required: true
+      app-private-key:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  act:
+    # Only a passing review of a same-repo PR can lead to an approval. Index 1 is null when the run
+    # has exactly one PR.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0] != null &&
+      github.event.workflow_run.pull_requests[1] == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      id-token: write
+    concurrency:
+      group: ai-code-review-act-${{ github.repository }}-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: true
+    env:
+      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      DECISION_FILE: ${{ runner.temp }}/decision/ai-code-review-decision.json
+    steps:
+      - name: Find this workflow's commit
+        id: self
+        run: |
+          curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=ci-workflows" | jq -r .value | node -e '
+              const token = require("fs").readFileSync(0, "utf8").trim()
+              const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url"))
+              const ref = String(claims.job_workflow_ref)
+              const sha = String(claims.job_workflow_sha)
+              console.log("job_workflow_ref=" + ref + " job_workflow_sha=" + sha)
+              if (!ref.startsWith("safeinsights/ci-workflows/.github/workflows/ai-code-review-act.yaml@") || !/^[0-9a-f]{40}$/.test(sha)) {
+                console.log("::error::The OIDC token does not name this workflow and a commit SHA")
+                process.exit(1)
+              }
+              require("fs").appendFileSync(process.env.GITHUB_OUTPUT, "sha=" + sha + "\n")
+            '
+
+      # A review run with judge off uploads no decision; then there is nothing to do.
+      - name: Download the decision
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ai-code-review-decision
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/decision
+
+      # The file came from a run that the PR controls; only the signature makes it trustworthy.
+      - name: Verify the decision's signature
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.self.outputs.sha }}
+        run: |
+          gh attestation verify "$DECISION_FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "github.com/safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml" \
+            --signer-digest "$SHA" \
+            --source-ref "refs/pull/$PR_NUMBER/merge" \
+            --deny-self-hosted-runners
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.download.outcome == 'success'
+        with:
+          repository: safeinsights/ci-workflows
+          ref: ${{ steps.self.outputs.sha }}
+          path: .ai-code-review-tooling
+          sparse-checkout: ai-code-review
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.download.outcome == 'success'
+        with:
+          node-version: 24
+
+      - name: Get an App token
+        id: app
+        if: steps.download.outcome == 'success'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Approve and merge, or report
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          MODE: ${{ inputs.mode }}
+          DEPTH: ${{ inputs.depth }}
+          PROTECTED_PATHS: ${{ inputs.protected-paths }}
+          MAX_CHANGED_LINES: ${{ inputs.max-changed-lines }}
+        run: node .ai-code-review-tooling/ai-code-review/act.mjs
