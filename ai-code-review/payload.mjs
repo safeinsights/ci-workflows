@@ -1,8 +1,10 @@
 // Builds the body of the PR review (POST /repos/{repo}/pulls/{n}/reviews).
 import { countBySeverity, fingerprint } from './findings.mjs'
+import { severityOf } from './gate.mjs'
 import { writeMarker } from './marker.mjs'
 
 const TAG = { important: 'Important', pre_existing: 'Pre-existing', nit: 'Nit' }
+const BLOCKING = new Set(['important', 'pre_existing'])
 const MARKER_START = '\n<!-- ai-code-review v5 '
 
 export function formatCount({ important, pre_existing, nit }) {
@@ -25,12 +27,12 @@ function headline({ emptyRound, finderRuns, findings }) {
 }
 
 export function buildReview(input) {
-    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes } = input
+    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, risk } = input
     const inline = findings.filter((f) => commentable.get(f.file)?.has(f.line))
     const outside = findings.filter((f) => !commentable.get(f.file)?.has(f.line))
     const open = [
         ...findings
-            .filter((f) => f.severity === 'important')
+            .filter((f) => BLOCKING.has(f.severity))
             .map((f) => ({
                 fingerprint: fingerprint(f),
                 file: f.file,
@@ -38,6 +40,7 @@ export function buildReview(input) {
                 summary: f.summary,
                 // Kept for the recheck in later rounds; cut so the review body stays small.
                 evidence: f.evidence.slice(0, 500),
+                severity: f.severity,
             })),
         ...stillOpen,
     ]
@@ -47,7 +50,7 @@ export function buildReview(input) {
         lines.push('', 'Outside the diff:', ...outside.map(outsideItem))
     }
     if (stillOpen.length) {
-        lines.push('', 'Still open from earlier rounds:', ...stillOpen.map((f) => `- **Important** ${at(f)}: ${f.summary}`))
+        lines.push('', 'Still open from earlier rounds:', ...stillOpen.map((f) => `- **${TAG[severityOf(f)]}** ${at(f)}: ${f.summary}`))
     }
     if (ruleChanges.length) {
         const names = ruleChanges.map((p) => `\`${p}\``).join(', ')
@@ -59,6 +62,7 @@ export function buildReview(input) {
             `This is review round ${round}. Before you fix each finding, consider whether a different approach removes the whole class of problem.`,
         )
     }
+    if (risk) lines.push('', risk)
     for (const note of notes) lines.push('', `> ${note}`)
     const fingerprints = [...new Set([...priorFingerprints, ...findings.map(fingerprint)])]
     lines.push('', writeMarker({ head: headSha, round, open, fingerprints }))

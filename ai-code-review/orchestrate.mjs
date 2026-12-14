@@ -1,7 +1,7 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { decide, hasHumanApproval, latestMarker } from './gate.mjs'
+import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { buildReview, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
 import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
@@ -91,7 +91,7 @@ async function runVerifiers(ctx, config, values, fresh, recheck) {
         ...fresh.map((f, i) => ({ ...f, id: `N${i + 1}` })),
         ...recheck.map((o, i) => ({
             ...o,
-            severity: 'important',
+            severity: o.severity ?? 'important',
             evidence: `Reported in an earlier round. Check whether the problem is still in the current code. The line can be different now: find the code from the summary and the evidence.${
                 o.evidence ? `\nEvidence then: ${o.evidence}` : ''
             }`,
@@ -174,7 +174,7 @@ export async function runReview(ctx) {
 
     if (ctx.eventName === 'pull_request_review') {
         const current = prior?.head === head ? prior : null
-        return decide({ approved, open: current?.open.length ?? 0, ruleChanges, reviewed: Boolean(current) })
+        return decide({ approved, open: importantCount(current?.open ?? []), ruleChanges, reviewed: Boolean(current) })
     }
 
     const config = DEPTHS[ctx.depth]
@@ -227,5 +227,5 @@ export async function runReview(ctx) {
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
-    return { ...decide({ approved: approvedNow, open: open.length, ruleChanges, reviewed: true }), body: review.body }
+    return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

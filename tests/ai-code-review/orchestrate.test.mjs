@@ -68,6 +68,24 @@ describe('runReview on pull_request', () => {
         assert.equal(result.pass, false)
     })
 
+    it('keeps a Pre-existing finding open without failing the check', async () => {
+        const pre = { ...bug, severity: 'pre_existing', summary: 'Caller crashes' }
+        const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
+        const result = await runReview(s.ctx('pull_request', 'opened'))
+        assert.deepEqual(readMarker(s.posted[0].body).open.map((o) => o.severity), ['pre_existing'])
+        assert.equal(result.pass, true)
+    })
+
+    it('rechecks a stored Pre-existing finding with its own severity', async () => {
+        const open = [{ fingerprint: 'f'.repeat(16), file: 'src/a.ts', line: 1, summary: 'Old', severity: 'pre_existing' }]
+        const prior = bot({ head: OLD, round: 1, open, fingerprints: [] })
+        const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${OLD}...${HEAD}`]: '' } })
+        const result = await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.match(s.prompts[0].prompt, /"severity": "pre_existing"/)
+        assert.deepEqual(readMarker(s.posted[0].body).open, open)
+        assert.equal(result.pass, true)
+    })
+
     it('drops findings that fewer than 2 verifiers confirm', async () => {
         let n = 0
         const verifier = () => ({ verdicts: [{ id: 'N1', verdict: n++ === 0 ? 'confirm' : 'reject', reason: 'r' }] })
