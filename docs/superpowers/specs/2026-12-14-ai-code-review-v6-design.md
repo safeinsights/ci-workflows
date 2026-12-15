@@ -1,192 +1,150 @@
-# AI code review v6: approve and merge low-risk PRs
+# AI code review v6: a required check that passes low-risk PRs
 
-Date: 2026-12-14
-Status: draft design, not implemented
+Date: 2026-12-14, revised 2026-12-15
+Status: draft design. Revision 2 replaces the GitHub App and the signed decision file with a required
+workflow.
 Builds on: `2026-12-10-ai-code-review-v5-design.md`
 
 ## Goal
 
-v5 reviews a PR and posts findings. It never approves. v6 adds an approver:
+v5 reviews a PR and posts findings. Each PR still needs a person's approval. v6 makes the review a
+check that GitHub requires, and that check can stand in for the approval:
 
 - A risk judge rates the impact that a bug in the PR could have.
-- When the impact is low, the review has no open findings that block, and the author and every
-  commit come from members of the `safeinsights` GitHub org, a GitHub App approves the PR and
-  merges it.
-- All other PRs wait for a person, as in v5.
+- The check passes without a person when the impact is low, the review has no open findings that
+  block, the author and every commit come from members of the `safeinsights` GitHub org, and the PR
+  changes no protected path.
+- In all other cases the check fails until a person approves the head commit.
+- The default branch requires the check and 0 approvals. The author merges, or turns on auto-merge.
 
-A PR must not be able to approve itself. The approval key is never in a run that the PR controls,
-and the approver uses a review result only when a signature proves that our workflow made it.
+A PR must not be able to pass the check by changing it. The check runs from `ci-workflows` at a
+pinned commit, and it trusts nothing that another workflow can write.
 
 ## Out of scope
 
-- Approval of PRs from people who are not org members, from forks, or from bots (Dependabot).
-- Merge without an approval. The bot merges only the PRs it approves.
-- A change to the finders, the verifiers or the v5 pass or fail rule.
-- A required check that a PR cannot fake. The v5 check stays advisory; the approval is the control.
-- Repos other than the ones that call the act workflow.
+- A pass without a person for PRs from people who are not public org members, from forks, or from
+  bots (Dependabot).
+- A bot that approves or merges. The author merges.
+- A change to the finders, the verifiers or the v5 pass or fail rule in observe mode.
 
-## Why not `pull_request_target`
+## Why a required workflow
 
-An earlier draft ran the review on `pull_request_target`, so that the PR could not change it. Two
-facts rule this out:
+Revision 1 used a GitHub App that approved and merged, a signed decision file, and a second workflow
+on `workflow_run`. A required workflow does the same job with less:
 
-- GitHub blocks `pull_request_target` on public repositories by default. A test run in this repo
-  failed to start with: "GitHub restricts `pull_request_target` on public repositories by default."
-  Both `ci-workflows` and `management-app` are public.
-- The Bedrock role in `iac` (`github-code-review/stack.ts`) trusts only OIDC subjects of the form
-  `repo:safeinsights/*:pull_request`. A wider trust would admit other workflows in every org repo.
+- An org ruleset with the rule "Require workflows to pass before merging" runs a workflow file from
+  another repo at a set commit. A PR cannot change that file.
+- A test on 2026-12-14 confirmed that the rule works on our Team plan. The run got event
+  `pull_request`, ref `refs/pull/<n>/merge`, and the target repo's normal OIDC subject
+  (`repo:safeinsights@<org id>/<repo>@<repo id>:pull_request`). The Bedrock trust in `iac`
+  (`github-code-review/stack.ts`) accepts both subject forms. `job_workflow_ref` named the file at the
+  ruleset's ref, not a file from the PR.
+- The run uses the target repo's `GITHUB_TOKEN`. No App, no secret, no signature.
+- On the Team plan a ruleset has no working `evaluate` mode. An `active` rule blocks merges at once.
 
-## Design
+`pull_request_target` is not an option: GitHub blocks it on public repositories by default, and both
+`ci-workflows` and `management-app` are public.
 
-Two workflows. Each holds one half of the power.
+## Modes
 
-| workflow                  | trigger                                  | has                                     | does                                                        |
-| ------------------------- | ---------------------------------------- | --------------------------------------- | ----------------------------------------------------------- |
-| `ai-code-review.yaml`     | `pull_request`, `pull_request_review`    | PR checkout, Bedrock, no App key        | v5 review, plus the judge; writes and signs a decision file |
-| `ai-code-review-act.yaml` | `workflow_run` of the review (completed) | App key, no PR checkout, no Bedrock     | checks the signature and the rules; approves and merges     |
+The same workflow file, `ai-code-review.yaml`, runs in two modes. The script finds the mode from
+`github.workflow_ref`, which a PR cannot change:
 
-GitHub runs a `workflow_run` workflow from the files on the default branch, never from the PR
-branch, and does not block the trigger on public repositories. A PR cannot change the act workflow,
-its pin, its inputs or its secrets.
+| mode      | how it runs                                                          | check result                     |
+| --------- | -------------------------------------------------------------------- | -------------------------------- |
+| `observe` | a caller in the repo uses it with `workflow_call`, as in v5          | the v5 rule; reports the verdict |
+| `enforce` | an org ruleset requires it; `workflow_ref` is the `ci-workflows` file | the v6 rule below                |
 
-### The decision file
+In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
+The review body says what `enforce` would do: `Would pass without a person.` or
+`Needs a person: <reason>`.
 
-On `pull_request` events, when the input `judge` is `true`, the review job writes
-`ai-code-review-decision.json` after it posts its review:
+In `enforce` the workflow runs from its own `on: pull_request` trigger, with types `opened`,
+`synchronize`, `reopened` and `ready_for_review`. It has no `pull_request_review` trigger (see
+Approval by a person).
+
+## Settings
+
+A repo puts its settings in `.github/ai-review.json`:
 
 ```json
-{ "version": 1, "repo": "safeinsights/management-app", "pr": 1421,
-  "head": "<40-char sha>", "base": "<40-char sha>", "depth": "standard", "round": 2,
-  "openImportant": 0, "openPreExisting": 0, "ruleChanges": [],
-  "judge": { "impact": "low|medium|high|unknown", "guide": "default|repo|unreadable",
-             "votes": ["low", "low", "low"], "reach": ["..."], "reasons": "..." } }
+{ "depth": "standard",
+  "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"],
+  "maxChangedLines": 400 }
 ```
 
-The job uploads the file as the artifact `ai-code-review-decision` and signs it with
-`actions/attest-build-provenance`. The signature (a Sigstore certificate from the job's OIDC token)
-names the workflow that ran the job: `safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml`
-at its commit SHA, the caller repo, and the ref (`refs/pull/<n>/merge`).
+The script reads the file from the PR's base commit through the API, so a PR cannot change the
+settings that judge it. If the file does not exist (404), the defaults apply: `depth` from the
+`workflow_call` input or `standard`, no extra protected paths, 400 lines. If the read fails for
+another reason, or the file is not valid, the check fails with the reason.
 
-The job writes no file when the review step fails (an open Important finding or a rule-file change).
-Then no approval is possible.
+The risk guide `.github/ai-review-risk.md` is read the same way (see Risk guide).
 
-### Why the signature is enough
+## The check in enforce mode
 
-A PR can change the caller workflow that runs on `pull_request`. It can then:
+The job never skips. GitHub counts a skipped required job as a pass, so every way out of the job
+must be a pass or a failure that the rules below give.
 
-- Upload any file it likes. It cannot sign it as our reusable workflow: the certificate names the
-  workflow that really ran, and the act job requires ours, at the exact SHA that the act job itself
-  runs from.
-- Call our real workflow with other inputs. The act job takes every input that matters from its own
-  caller on the default branch: it requires the same `depth`, computes protected paths, size and
-  membership itself, and reads the risk guide's source from the decision only as a report.
-- Upload a real, signed file from an older run. The act job requires `pr` and `head` to match the PR
-  and its current head commit, so an old decision applies only to the commit it judged.
+1. **Approval by a person.** The first step reads the reviews with `GITHUB_TOKEN`. When a person
+   with write access approved the head commit, the check passes and no other step runs. This step
+   needs no OIDC token, so it works for forks and Dependabot.
+2. **PRs that always need a person.** A fork PR, a bot author or a draft fails the check with the
+   reason. A draft runs again when it is marked ready.
+3. **The review.** As in v5, with the changes in "Trust in enforce mode".
+4. **The gate.** The check passes only when every rule below is true. The script checks them in
+   this order and reports the first one that fails.
+   1. The PR targets the default branch.
+   2. The author is a public member of the `safeinsights` org (see Membership).
+   3. Every commit passes the commit check (see Membership).
+   4. The file list is complete: the API lists as many files as the PR's `changed_files` (the list
+      stops at 3000).
+   5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
+      Renamed files count with their old path too.
+   6. The PR changes at most `maxChangedLines` lines (additions plus deletions).
+   7. 0 open Important and 0 open Pre-existing findings.
+   8. The judged impact is `low`.
 
-`actions/attest-build-provenance` on a public repository uses the public Sigstore instance, so it
-needs no paid plan.
+Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`,
+`**/AGENTS.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
+`**/yarn.lock`, `pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`,
+`.codex/**`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
 
-### The act job
+A rule file that a root rule file imports with `@` is a rule file too.
 
-The act job runs when the review workflow completes. It stops at once, and does nothing, unless:
+The review body ends with the result: `Passes without a person.` or `Needs a person: rule 5,
+src/lib/permissions.ts.` It also gives the judged impact, the reach and the reasons, so that a
+person can audit each merge.
 
-- the triggering run's event is `pull_request`, its conclusion is `success`, and its head repository
-  is this repository (no forks), and
-- the run's `pull_requests` list holds exactly one PR.
+### Approval by a person
 
-Then it:
+The required workflow has no `pull_request_review` trigger. A failed check does not change when a
+person approves. The person (or the author) re-runs the failed check, and step 1 passes it. A re-run
+uses the same pinned file. A rerun of a check that already passed needs nothing.
 
-1. Reads its own commit SHA from its OIDC token (`job_workflow_sha`), as v5 does.
-2. Downloads the artifact `ai-code-review-decision` from the triggering run.
-3. Runs `gh attestation verify` on the file with `--repo <this repo>`,
-   `--signer-workflow safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml`,
-   `--signer-digest <own SHA>` and `--source-ref refs/pull/<pr>/merge`. A failure stops the job:
-   no approval.
-4. Gets an App token with `actions/create-github-app-token`.
-5. Runs `ai-code-review/act.mjs`, which validates the file against its schema, applies the approval
-   rules, and approves and merges, or only reports.
+This keeps the check simple: a review event cannot turn a passing check into a failing one, and the
+check does not depend on state that another workflow can write.
 
-Both callers must pin the same `ci-workflows` SHA. A PR that changes only the review pin fails step 3
-and also changes `.github/**`, a protected path.
+### Trust in enforce mode
 
-The act job reads no file of the PR. It reads the PR through the API: metadata, file list, commits
-and reviews.
+v5 keeps state between rounds in a marker in its own review: the last reviewed head, the open
+findings and the fingerprints of posted findings. Any workflow in the repo can post a review as
+`github-actions[bot]`, so another PR's workflow could post a false marker. In `enforce` the gate
+must not depend on the marker:
 
-### The App
+- Each round reviews the full PR diff, not the diff since the last round.
+- All findings go to the verifiers. The gate counts the verified Important and Pre-existing findings
+  of this round only. The marker's open list is not used.
+- The marker's fingerprints only stop a finding from being posted again as an inline comment. A false
+  marker can hide a comment, but it cannot change the result.
+- The judges read only the PR and the base commit.
 
-A GitHub App, installed on the org, approves, merges and posts the observe report. It needs:
-
-- Repository: Pull requests read and write, Contents read and write (merge), Metadata read.
-- Organization: Members read.
-
-The key is the org secret `AI_REVIEW_APP_PRIVATE_KEY`, with `AI_REVIEW_APP_ID`. Only the act
-caller passes them.
-
-## Interface (v6.0.0)
-
-Review caller, as in v5, with one new input:
-
-```yaml
-name: AI code review
-on:
-    pull_request:
-        types: [opened, synchronize, reopened, ready_for_review]
-    pull_request_review:
-        types: [submitted]
-jobs:
-    review:
-        permissions:
-            contents: read
-            pull-requests: write
-            id-token: write
-            attestations: write
-        uses: safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@<sha> # v6.0.0
-        with:
-            depth: standard
-            judge: true
-```
-
-Act caller, new:
-
-```yaml
-name: AI code review act
-on:
-    workflow_run:
-        workflows: [AI code review]
-        types: [completed]
-jobs:
-    act:
-        permissions:
-            actions: read
-            attestations: read
-            contents: read
-            id-token: write
-        uses: safeinsights/ci-workflows/.github/workflows/ai-code-review-act.yaml@<same sha> # v6.0.0
-        with:
-            mode: observe # observe | enforce
-            depth: standard
-            protected-paths: >-
-                src/database/migrations/** src/lib/permissions.ts src/lib/routes/definitions.ts
-            max-changed-lines: 400
-        secrets:
-            app-id: ${{ secrets.AI_REVIEW_APP_ID }}
-            app-private-key: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
-```
-
-| input                       | default    | does                                                                        |
-| --------------------------- | ---------- | --------------------------------------------------------------------------- |
-| review `judge`              | `false`    | run the risk judge and write the signed decision file                       |
-| act `mode`                  | `observe`  | `observe`: report the decision only. `enforce`: approve and merge           |
-| act `depth`                 | `standard` | the review depth that a decision must have                                  |
-| act `protected-paths`       | `''`       | space-separated globs that always need a person, added to the built-in list |
-| act `max-changed-lines`     | `400`      | PRs with more added plus removed lines always need a person                 |
-
-`workflows: [AI code review]` must match the `name:` of the review caller.
+`observe` keeps the v5 behaviour: incremental rounds, and open findings carried in the marker.
 
 ## Risk judge
 
-The judge runs in every `pull_request` round, when `judge` is `true`, on the **full** PR diff, not
-the round diff, because a push can change the risk of the whole PR. It runs after the verifiers.
+The judge runs in every `pull_request` round on the **full** PR diff, when the review has no open
+blocking finding and no rule-file change. It runs after the verifiers. In `observe` it runs only
+when the caller sets `judge: true`.
 
 Each judge gets the PR title and description, the full diff, the repo rules and the risk guide. The
 prompt asks: "If this PR has a bug that the tests do not catch, what can break, for whom, and how
@@ -203,8 +161,8 @@ Output schema:
 
 Three judges run with `sol`. The impact is `low` only when all three return `low`. Otherwise it is
 the highest level that any judge returns. A judge that fails after one retry makes the impact
-`unknown`, which blocks approval but does not fail the job. The review body gets one line, for
-example `Risk: low (3 of 3 judges, repo guide).`
+`unknown`, which fails the gate. The review body gets one line, for example
+`Risk: low (3 of 3 judges, repo guide).`
 
 ### Risk guide
 
@@ -216,146 +174,79 @@ The prompt contains a risk guide that defines the three levels. The default guid
 - `medium`: a bug can reach shared code paths, many users, or data that a revert does not repair.
 - `high`: a bug can expose data, grant access, corrupt stored data, or stop the service.
 
-A repo replaces the default with the file `.github/ai-review-risk.md`. The file is free text, for
-example the three levels with examples of low and not-low changes in that repo. When the file
-exists, the prompt contains it and not the default. The script does not parse it.
-
-The script reads the file from the PR's base commit through the API, not from the PR checkout, so a
-PR cannot change the guide that judges it. A PR that changes the file needs a person anyway, because
-`.github/**` is a built-in protected path. If the file does not exist (404), the default applies.
-If the read fails for another reason, no judge runs and the impact is `unknown` (guide
-`unreadable`): the repo's guide can be stricter than the default.
-
-## Approval rules
-
-`act.mjs` approves only when every rule below is true. It checks them in this order and stops at the
-first one that fails. The report names that rule.
-
-1. The decision file is valid: `version` is 1, `repo` is this repo, `pr` is the PR of the run, and
-   `depth` is the act job's `depth`.
-2. `head` is the PR's current head commit. A newer push gets its own run.
-3. The PR is open, is not a draft, targets the default branch and has no `ai-hold` label.
-4. No person's latest decision is `CHANGES_REQUESTED` (on any commit), or `APPROVED` on the head
-   commit. When a person has already decided, the bot does nothing.
-5. The author is a member of the `safeinsights` org (see Membership).
-6. Every commit in the PR passes the commit check (see Membership).
-7. The PR changes no rule file, no built-in protected path and no path in `protected-paths`.
-   `ruleChanges` in the decision must also be empty. The file list must be complete: when the API
-   lists fewer files than the PR's `changed_files` (it stops at 3000), the rule fails.
-8. The PR changes at most `max-changed-lines` lines (additions plus deletions).
-9. `openImportant` and `openPreExisting` are both 0.
-10. `judge.impact` is `low`.
-11. The repo settings are in place (see Repo settings).
-
-Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`,
-`**/AGENTS.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
-`**/yarn.lock`, `pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`,
-`.codex/**`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
-
-A rule file that a root rule file imports with `@` is a rule file too. The decision's `ruleChanges`
-covers these, because only the review job reads the rule files.
-
-In `observe` mode, `act.mjs` applies the same rules and reports the result. It does not approve or
-merge.
-
-### The report
-
-The App keeps one PR comment up to date, marked `<!-- ai-code-review-act -->`. It says, for the head
-commit, `Would approve and merge.` (observe), `Approved; merge when the checks pass.` (enforce), or
-`Needs a person: rule 7, src/lib/permissions.ts`. It also gives the judged impact, the reach and the
-reasons. The job summary has the same text.
+A repo replaces the default with `.github/ai-review-risk.md`, read from the base commit. The file is
+free text. If it does not exist (404), the default applies. If the read fails for another reason,
+no judge runs and the impact is `unknown` (guide `unreadable`).
 
 ## Membership
 
-- Author: `GET /orgs/safeinsights/members/{login}` with the App token must return 204. Private
-  membership counts. Do not use `author_association` or `GITHUB_TOKEN`: these can show a real
-  member as an outside person.
-- Commits: for each commit in the PR, the GitHub accounts of the author and of the committer must
-  both be org members. A commit whose author or committer has no linked GitHub account fails. The
-  committer `web-flow` is allowed, because GitHub uses it for commits made in its web interface (for
-  example "Update branch"); the author of such a commit must still be a member.
-- A membership request that fails (network, rate limit, any status other than 204 or 404) counts as
-  "not a member".
-- A PR with more than 250 commits fails the rule: the API lists at most 250.
+`GITHUB_TOKEN` cannot see private org membership, and there is no App. The check uses public
+membership:
+
+- Author: `GET /orgs/safeinsights/public_members/{login}` returns 204. Members who want the check to
+  pass their PRs make their membership public.
+- Commits: for each commit, the GitHub accounts of the author and the committer must both be public
+  members. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
+  interface); the author of such a commit must still be a member.
+- A request that fails (network, rate limit, a status other than 204 or 404) counts as "not a
+  member".
+- A PR with 250 or more commits fails: the API lists at most 250.
 - Limit: GitHub links a commit to an account by the email in the commit, and does not verify it. A
-  person with write access can push a commit with a member's email, and the check passes. Only
-  required signed commits close this gap.
+  person with write access can push a commit with a member's email. Only required signed commits
+  close this gap.
+
+Fork PRs already fail in step 2, so only people with write access reach the membership rule.
 
 ## Findings that block
 
-v5 tracks only open Important findings in its marker. v6 also stores open Pre-existing findings in
-the marker, with a `severity` field, and the verifiers recheck them in each round, as they do
-Important findings. Nits never block. A marker entry without `severity` is Important, so v5 markers
-still read correctly.
-
-The v5 pass or fail rule does not change: only open Important findings and rule-file changes make
-the check fail. Open Pre-existing findings block only the approval.
-
-## Approve and merge
-
-In `enforce` mode, when every rule passes, `act.mjs`:
-
-1. Reads the PR again. If the head commit changed, it stops.
-2. Posts a review with `event: APPROVE` and `commit_id` set to the judged head. The body gives the
-   impact, the reach and the reasons, so that a person can audit each merge.
-3. Turns on auto-merge with the GraphQL mutation `enablePullRequestAutoMerge`, merge method
-   `SQUASH`, and `expectedHeadOid` set to the judged head. If GitHub answers that the PR can merge
-   now (clean status), it merges at once with `PUT /pulls/{n}/merge`, `sha` set to the judged head,
-   method `squash`.
-
-GitHub merges when the required checks pass. A push after the approval changes the head, so
-`expectedHeadOid` makes the merge fail, and branch protection dismisses the approval.
-
-The App token, not `GITHUB_TOKEN`, merges, so the push to the default branch starts the deploy
-workflows. GitHub does not start workflows for pushes made with `GITHUB_TOKEN`.
+v6 stores open Pre-existing findings in the marker too, with a `severity` field. Nits never block. A
+marker entry without `severity` is Important, so v5 markers read correctly. In `observe` the v5 pass
+or fail rule does not change: only open Important findings and rule-file changes fail the check.
 
 ## Repo settings
 
-Before it approves, `act.mjs` reads the settings through the API. When one is missing, it acts as
-`observe` and the report names it.
+For `enforce`, the default branch needs:
 
-- `allow_auto_merge` is on.
-- A ruleset on the default branch (`GET /repos/{repo}/rules/branches/{branch}`) has a
-  `pull_request` rule with `required_approving_review_count` of at least 1,
-  `dismiss_stale_reviews_on_push` on, and `require_code_owner_review` on.
-
-`CODEOWNERS` must list a team of people for the built-in protected paths and for
-`protected-paths`, and not for other paths. This is the backstop: GitHub itself requires a person
-for these paths, even if `act.mjs` is wrong. A `* @team` line makes every PR need a person, so the
-bot's approval is never enough.
+- An org ruleset that requires `safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml`,
+  pinned to a commit SHA of a release.
+- Required approvals set to 0, so the check is the gate.
+- `CODEOWNERS` that lists people only for paths that must always have a person. Before rollout,
+  confirm that `require_code_owner_review` still works with 0 required approvals; if it does not,
+  the gate's protected paths are the only control for those paths.
+- The repo's own v5 caller removed, so the review runs once.
+- Optional: `allow_auto_merge` on, so the author can turn on auto-merge before the check ends.
 
 ## Security
 
-- The approval key is only in the act job, which runs from the default branch and reads no PR file.
-- The act job uses a review result only with a valid signature from our workflow at its own SHA.
+- The required file runs from `ci-workflows` at a pinned SHA. A PR cannot change it, its settings,
+  its risk guide or its trigger.
+- The gate reads nothing that another workflow can write: the marker only hides repeat comments.
 - Codex child processes get no GitHub token, as in v5.
 - Prompt injection: a PR can try to talk the judge into `low`. The rules that do not use a model
-  (membership, protected paths, size, findings, repo settings, CODEOWNERS) limit what such a PR can
-  reach. Only org members can get an approval, so an outside person cannot try this.
-- The bot never approves its own work: the App opens no PRs.
-- Each approval names the judged commit, and the merge uses `expectedHeadOid`, so a push after the
-  review cannot be merged on the bot's approval.
+  (membership, protected paths, size, findings) limit what such a PR can reach.
+- A member can re-run the check until the judges vote `low`. Each run costs model calls, and the
+  review body of each run stays on the PR for audit.
+- Each push starts a new check for the new head, so a push after the check cannot merge on the old
+  result.
 
 ## Tests
 
-- Unit tests (`node --test`) for the new modules: the judge vote, the guide read, the decision file,
-  the glob matcher, membership, each approval rule (one test that fails it), and `runAct` with fake
-  GitHub calls.
-- `ai-code-review-self-test.yaml` runs the review with `judge: true`, so each PR to this repo tests
-  the judge, the decision file and the signature.
-- The act workflow runs only from a default branch, so its first end-to-end test is the observe
-  rollout in management-app.
+- Unit tests (`node --test`): settings read, mode, the gate rules (one test that fails each),
+  membership with public membership, the enforce-mode review (full diff, no marker trust), and the
+  judge.
+- `ai-code-review.yaml` runs on this repo's own PRs in `enforce` mode, with `.github/ai-review.json`
+  set to `quick`. This replaces `ai-code-review-self-test.yaml`.
 
 ## Rollout
 
-1. Create the App and install it on the org. Add `AI_REVIEW_APP_ID` and
-   `AI_REVIEW_APP_PRIVATE_KEY` as org secrets.
-2. Release `ci-workflows` v6.0.0.
-3. management-app: pin v6.0.0 in the review caller with `judge: true`, add the act caller with
-   `mode: observe`, and optionally `.github/ai-review-risk.md`.
-4. Run in `observe` for at least two weeks. Compare each "would approve" with what the reviewer did.
-   Find each PR that the bot would approve and a person changed or reverted.
-5. Before `enforce`: turn on `allow_auto_merge`, turn on `dismiss_stale_reviews_on_push`, and change
-   `CODEOWNERS` from `* @safeinsights/shotter-devs` to the protected paths only. The last change
-   reverses the decision in OTTER-681 for all other paths, so the team must agree to it.
-6. Confirm on one PR that the App's approval satisfies the ruleset, then set `mode: enforce`.
+1. Release `ci-workflows` v6.0.0.
+2. management-app: pin v6.0.0 in the review caller with `judge: true` (observe). Add
+   `.github/ai-review.json` and optionally `.github/ai-review-risk.md`.
+3. Run in `observe` for at least two weeks. Compare each "Would pass without a person" with what
+   the reviewer did.
+4. Confirm the open questions on a test repo: `require_code_owner_review` with 0 approvals, and a
+   re-run after an approval.
+5. Before `enforce`: change `CODEOWNERS` from `* @safeinsights/shotter-devs` to the protected paths
+   only. This reverses OTTER-681, so the team must agree.
+6. Add the org ruleset (required workflow, management-app only), set required approvals to 0, and
+   remove the repo's v5 caller, in one change window.
