@@ -26,24 +26,23 @@ function headline({ emptyRound, finderRuns, findings }) {
     return `${formatCount(countBySeverity(findings))}.`
 }
 
+// Kept for the recheck in later rounds; the evidence is cut so the review body stays small.
+export function openEntry(f) {
+    return {
+        fingerprint: fingerprint(f),
+        file: f.file,
+        line: f.line,
+        summary: f.summary,
+        evidence: f.evidence.slice(0, 500),
+        severity: f.severity,
+    }
+}
+
 export function buildReview(input) {
     const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, risk } = input
     const inline = findings.filter((f) => commentable.get(f.file)?.has(f.line))
     const outside = findings.filter((f) => !commentable.get(f.file)?.has(f.line))
-    const open = [
-        ...findings
-            .filter((f) => BLOCKING.has(f.severity))
-            .map((f) => ({
-                fingerprint: fingerprint(f),
-                file: f.file,
-                line: f.line,
-                summary: f.summary,
-                // Kept for the recheck in later rounds; cut so the review body stays small.
-                evidence: f.evidence.slice(0, 500),
-                severity: f.severity,
-            })),
-        ...stillOpen,
-    ]
+    const open = [...findings.filter((f) => BLOCKING.has(f.severity)).map(openEntry), ...stillOpen]
 
     const lines = [`### AI code review (round ${round}, ${depth})`, '', headline(input)]
     if (outside.length) {

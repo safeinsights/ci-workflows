@@ -1,13 +1,16 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
+import { autoPass, verdictLine } from './autopass.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
-import { buildReview, withoutInline } from './payload.mjs'
+import { membershipProblem, ORG } from './membership.mjs'
+import { buildReview, openEntry, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
 import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
+import { loadSettings } from './settings.mjs'
 
 const SOL = 'openai.gpt-6.1-sol'
 const TERRA = 'openai.gpt-6.1-terra'
@@ -163,13 +166,42 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
     return runJudges(ctx, values, guide)
 }
 
+async function gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) {
+    const [files, commits] = await Promise.all([ctx.github.pullFiles(pr.number), ctx.github.pullCommits(pr.number)])
+    const membership = await membershipProblem({
+        author: pr.user.login,
+        commits,
+        isMember: (login) => ctx.github.isPublicMember(ORG, login),
+    })
+    const openImportant = importantCount(open)
+    return autoPass({
+        pull: pr,
+        membership,
+        files,
+        protectedPaths: settings.protectedPaths,
+        maxChangedLines: settings.maxChangedLines,
+        openImportant,
+        openPreExisting: open.length - openImportant,
+        ruleChanges,
+        impact: judgement.impact,
+    })
+}
+
+function enforceResult(approved, gate, body) {
+    if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
+    if (gate.ok) return { pass: true, reasons: ['Passes without a person: low risk, no blocking findings.'], body }
+    const reason = `Needs a person: rule ${gate.rule}. ${gate.reason} A person must approve the head commit, then re-run this check.`
+    return { pass: false, reasons: [reason], body }
+}
+
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
     const head = pr.head.sha
+    const enforce = ctx.mode === 'enforce'
     const reviews = await ctx.github.listReviews(pr.number)
     const permissionOf = (login) => ctx.github.permission(login)
     const approved = await hasHumanApproval(reviews, head, permissionOf)
-    if (ctx.eventName === 'pull_request_review' && approved) {
+    if (approved && (enforce || ctx.eventName === 'pull_request_review')) {
         return decide({ approved, open: 0, ruleChanges: [], reviewed: true })
     }
     let fullText
@@ -189,11 +221,14 @@ export async function runReview(ctx) {
         return decide({ approved, open: importantCount(current?.open ?? []), ruleChanges, reviewed: Boolean(current) })
     }
 
-    const config = DEPTHS[ctx.depth]
-    if (!config) throw new Error(`Unknown depth "${ctx.depth}". Use quick, standard or deep.`)
+    const settings = await loadSettings(ctx.github, pr.base.sha, ctx.depth)
+    const config = DEPTHS[settings.depth]
     // reopened and ready_for_review continue the rounds of the earlier marker.
-    const previous = ctx.event.action === 'opened' ? null : prior
-    const round = previous ? previous.round + 1 : 1
+    const continued = ctx.event.action === 'opened' ? null : prior
+    // Any workflow can post a marker, so enforce mode reviews from scratch and uses the marker only to
+    // avoid posting the same comment twice.
+    const previous = enforce ? null : continued
+    const round = continued ? continued.round + 1 : 1
     const { text: rawText, incremental } = await roundDiffText(ctx, previous, head, fullText)
     const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
     const roundText = filterDiffText(rawText, keep)
@@ -222,26 +257,36 @@ export async function runReview(ctx) {
         stillOpen = absorbed.open
     }
 
+    if (enforce) {
+        const shown = dropRepeats(findings, continued?.fingerprints ?? [], new Map())
+        const hidden = findings.filter((f) => !shown.includes(f) && f.severity !== 'nit').map(openEntry)
+        findings = shown
+        stillOpen = hidden
+    }
+
     const commentable = new Map([...full].map(([path, f]) => [path, f.commentable]))
     const reviewInput = {
         headSha: head,
         round,
-        depth: ctx.depth,
+        depth: settings.depth,
         emptyRound: roundDiff.size === 0,
         finderRuns,
         findings,
         stillOpen,
-        priorFingerprints: previous?.fingerprints ?? [],
+        priorFingerprints: (enforce ? continued : previous)?.fingerprints ?? [],
         commentable,
         ruleChanges,
         notes,
     }
-    // buildReview gives the open list that the judge needs; the risk line is added after.
+    // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
-    const judgement = ctx.judge ? await judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) : null
-    const { review } = buildReview({ ...reviewInput, risk: judgement ? riskLine(judgement) : null })
+    const judgement = enforce || ctx.judge ? await judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) : null
+    const gate = judgement ? await gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) : null
+    const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
+    const { review } = buildReview({ ...reviewInput, risk })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
+    if (enforce) return enforceResult(approvedNow, gate, review.body)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

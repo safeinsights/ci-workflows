@@ -14,11 +14,15 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const workspace = resolve(env.GITHUB_WORKSPACE)
 const readRepoFile = createRepoReader(workspace)
 
+const mode = env.MODE
+if (mode !== 'observe' && mode !== 'enforce') throw new Error(`Unknown mode "${mode}".`)
+
 const result = await runReview({
     event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),
     eventName: env.GITHUB_EVENT_NAME,
     repo: env.GITHUB_REPOSITORY,
     depth: env.DEPTH,
+    mode,
     judge: env.JUDGE === 'true',
     github: createGitHub({ token: env.GH_TOKEN, repo: env.GITHUB_REPOSITORY, apiUrl: env.GITHUB_API_URL }),
     codex: createCodex({ cwd: workspace, tmpRoot: env.RUNNER_TEMP }),
