@@ -9,7 +9,7 @@ export async function membershipProblem({ author, commits, isMember }) {
         if (!cache.has(login)) cache.set(login, isMember(login).catch(() => false))
         return cache.get(login)
     }
-    if (!(await member(author))) return `The author ${author} is not a member of ${ORG}.`
+    if (!(await member(author))) return `The author ${author} is not a public member of ${ORG}.`
     if (commits.length >= MAX_COMMITS) {
         return `The PR has ${MAX_COMMITS} commits or more, and GitHub lists only ${MAX_COMMITS} commits.`
     }
@@ -17,9 +17,9 @@ export async function membershipProblem({ author, commits, isMember }) {
         const authorLogin = c.author?.login
         const committerLogin = c.committer?.login
         if (!authorLogin || !committerLogin) return `Commit ${c.sha} has no linked GitHub account for its author or committer.`
-        if (!(await member(authorLogin))) return `Commit ${c.sha} is by ${authorLogin}, who is not a member of ${ORG}.`
+        if (!(await member(authorLogin))) return `Commit ${c.sha} is by ${authorLogin}, who is not a public member of ${ORG}.`
         if (committerLogin !== WEB_FLOW && !(await member(committerLogin))) {
-            return `Commit ${c.sha} was committed by ${committerLogin}, who is not a member of ${ORG}.`
+            return `Commit ${c.sha} was committed by ${committerLogin}, who is not a public member of ${ORG}.`
         }
     }
     return null
