@@ -83,81 +83,22 @@ describe('createGitHub', () => {
         await assert.rejects(gh.createReview(7, { body: 'b' }), GitHubError)
     })
 
-    it('reads the PR, its files and its commits page by page', async () => {
+    it('reads the files and the commits of a PR page by page', async () => {
         const files = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }))
-        const { calls, fetchImpl } = fakeFetch([
-            { body: { number: 7 } },
-            { body: files },
-            { body: [{ filename: 'last' }] },
-            { body: [{ sha: 'c1' }] },
-        ])
+        const { calls, fetchImpl } = fakeFetch([{ body: files }, { body: [{ filename: 'last' }] }, { body: [{ sha: 'c1' }] }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.equal((await gh.pull(7)).number, 7)
         assert.equal((await gh.pullFiles(7)).length, 101)
         assert.deepEqual(await gh.pullCommits(7), [{ sha: 'c1' }])
-        assert.equal(calls[1].url, 'https://api.github.com/repos/o/r/pulls/7/files?per_page=100&page=1')
-        assert.equal(calls[3].url, 'https://api.github.com/repos/o/r/pulls/7/commits?per_page=100&page=1')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls/7/files?per_page=100&page=1')
+        assert.equal(calls[2].url, 'https://api.github.com/repos/o/r/pulls/7/commits?per_page=100&page=1')
     })
 
-    it('checks org membership: 204 yes, 404 and 302 no, other statuses throw', async () => {
-        const { calls, fetchImpl } = fakeFetch([
-            { status: 204, body: null },
-            { status: 404, body: '' },
-            { status: 302, body: '' },
-            { status: 500, body: 'x' },
-        ])
+    it('checks public org membership: 204 yes, 404 no, other statuses throw', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ status: 204, body: null }, { status: 404, body: '' }, { status: 500, body: 'x' }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.equal(await gh.isOrgMember('safeinsights', 'ann'), true)
-        assert.equal(await gh.isOrgMember('safeinsights', 'bob'), false)
-        assert.equal(await gh.isOrgMember('safeinsights', 'cy'), false)
-        await assert.rejects(gh.isOrgMember('safeinsights', 'dee'), (err) => err.status === 500)
-        assert.equal(calls[0].url, 'https://api.github.com/orgs/safeinsights/members/ann')
-        assert.equal(calls[0].init.redirect, 'manual')
-    })
-
-    it('edits the marked comment of the given login, or creates one', async () => {
-        const comments = [
-            { id: 1, user: { login: 'other[bot]' }, body: '<!-- m --> a' },
-            { id: 2, user: { login: 'app[bot]' }, body: '<!-- m --> b' },
-        ]
-        const { calls, fetchImpl } = fakeFetch([{ body: comments }, { body: {} }, { body: [] }, { body: {} }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        await gh.upsertComment(7, '<!-- m -->', '<!-- m --> new', 'app[bot]')
-        assert.equal(calls[1].url, 'https://api.github.com/repos/o/r/issues/comments/2')
-        assert.equal(calls[1].init.method, 'PATCH')
-        await gh.upsertComment(7, '<!-- m -->', '<!-- m --> new', 'app[bot]')
-        assert.equal(calls[3].url, 'https://api.github.com/repos/o/r/issues/7/comments')
-        assert.equal(calls[3].init.method, 'POST')
-    })
-
-    it('turns on auto-merge with the expected head, and reports a GraphQL error', async () => {
-        const { calls, fetchImpl } = fakeFetch([
-            { body: { data: { enablePullRequestAutoMerge: { clientMutationId: null } } } },
-            { body: { errors: [{ message: 'Pull request is in clean status' }] } },
-        ])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.deepEqual(await gh.enableAutoMerge('PR_1', 'h1'), { ok: true })
-        const sent = JSON.parse(calls[0].init.body)
-        assert.equal(calls[0].url, 'https://api.github.com/graphql')
-        assert.deepEqual(sent.variables, { id: 'PR_1', head: 'h1' })
-        assert.match(sent.query, /mergeMethod: SQUASH/)
-        assert.deepEqual(await gh.enableAutoMerge('PR_1', 'h1'), { ok: false, message: 'Pull request is in clean status' })
-    })
-
-    it('merges at once with the expected head', async () => {
-        const { calls, fetchImpl } = fakeFetch([{ body: { merged: true } }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        await gh.mergeNow(7, 'h1')
-        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls/7/merge')
-        assert.equal(calls[0].init.method, 'PUT')
-        assert.deepEqual(JSON.parse(calls[0].init.body), { sha: 'h1', merge_method: 'squash' })
-    })
-
-    it('reads the repo and the rules of a branch', async () => {
-        const { calls, fetchImpl } = fakeFetch([{ body: { allow_auto_merge: true } }, { body: [{ type: 'pull_request' }] }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.equal((await gh.repoInfo()).allow_auto_merge, true)
-        assert.deepEqual(await gh.branchRules('main'), [{ type: 'pull_request' }])
-        assert.equal(calls[1].url, 'https://api.github.com/repos/o/r/rules/branches/main?per_page=100')
+        assert.equal(await gh.isPublicMember('safeinsights', 'ann'), true)
+        assert.equal(await gh.isPublicMember('safeinsights', 'bob'), false)
+        await assert.rejects(gh.isPublicMember('safeinsights', 'cy'), (err) => err.status === 500)
+        assert.equal(calls[0].url, 'https://api.github.com/orgs/safeinsights/public_members/ann')
     })
 })

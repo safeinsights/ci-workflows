@@ -6,15 +6,10 @@ export class GitHubError extends Error {
 }
 
 export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = globalThis.fetch }) {
-    async function request(path, { method = 'GET', accept = 'application/vnd.github+json', body, redirect } = {}) {
+    async function request(path, { method = 'GET', accept = 'application/vnd.github+json', body } = {}) {
         const headers = { accept, authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28' }
         if (body !== undefined) headers['content-type'] = 'application/json'
-        return fetchImpl(`${apiUrl}${path}`, {
-            method,
-            headers,
-            redirect,
-            body: body === undefined ? undefined : JSON.stringify(body),
-        })
+        return fetchImpl(`${apiUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
     }
 
     async function fail(res, what) {
@@ -88,45 +83,15 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             return res.text()
         },
 
-        pull: (n) => json(`/repos/${repo}/pulls/${n}`, `Reading PR ${n}`),
         pullFiles: (n) => pages(`/repos/${repo}/pulls/${n}/files`, `Listing the files of PR ${n}`, 30),
         // GitHub lists at most 250 commits of a PR.
         pullCommits: (n) => pages(`/repos/${repo}/pulls/${n}/commits`, `Listing the commits of PR ${n}`, 3),
-        repoInfo: () => json(`/repos/${repo}`, 'Reading the repository'),
-        branchRules: (branch) =>
-            json(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`, `Reading the rules of ${branch}`),
 
-        // A token that cannot see the member list gets a 302 to the public list: count that as "no".
-        async isOrgMember(org, login) {
-            const res = await request(`/orgs/${org}/members/${encodeURIComponent(login)}`, { redirect: 'manual' })
+        async isPublicMember(org, login) {
+            const res = await request(`/orgs/${org}/public_members/${encodeURIComponent(login)}`)
             if (res.status === 204) return true
-            if (res.status === 404 || res.status === 302) return false
-            return fail(res, `Checking whether ${login} is a member of ${org}`)
-        },
-
-        async upsertComment(n, marker, body, login) {
-            const comments = await pages(`/repos/${repo}/issues/${n}/comments`, `Listing the comments of PR ${n}`, 10)
-            const mine = comments.find((c) => c.user?.login === login && c.body?.startsWith(marker))
-            if (mine) {
-                await json(`/repos/${repo}/issues/comments/${mine.id}`, 'Editing the report', { method: 'PATCH', body: { body } })
-            } else {
-                await json(`/repos/${repo}/issues/${n}/comments`, 'Posting the report', { method: 'POST', body: { body } })
-            }
-        },
-
-        async enableAutoMerge(nodeId, headSha) {
-            const query =
-                'mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $head }) { clientMutationId } }'
-            const out = await json('/graphql', 'Turning on auto-merge', {
-                method: 'POST',
-                body: { query, variables: { id: nodeId, head: headSha } },
-            })
-            if (out.errors?.length) return { ok: false, message: out.errors.map((e) => e.message).join('; ') }
-            return { ok: true }
-        },
-
-        async mergeNow(n, sha) {
-            await json(`/repos/${repo}/pulls/${n}/merge`, `Merging PR ${n}`, { method: 'PUT', body: { sha, merge_method: 'squash' } })
+            if (res.status === 404) return false
+            return fail(res, `Checking whether ${login} is a public member of ${org}`)
         },
     }
 }

@@ -18,7 +18,6 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-      attestations: write
     uses: ./.github/workflows/ai-code-review.yaml
     with:
       depth: quick

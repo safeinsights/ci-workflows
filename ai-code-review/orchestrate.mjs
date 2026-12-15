@@ -1,5 +1,4 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { buildDecision } from './decision.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
@@ -237,15 +236,12 @@ export async function runReview(ctx) {
         ruleChanges,
         notes,
     }
-    // buildReview gives the open list that the judge and the decision need; the risk line is added after.
+    // buildReview gives the open list that the judge needs; the risk line is added after.
     const { open } = buildReview(reviewInput)
     const judgement = ctx.judge ? await judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) : null
     const { review } = buildReview({ ...reviewInput, risk: judgement ? riskLine(judgement) : null })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
-    const decision = judgement
-        ? buildDecision({ repo: ctx.repo, pr: pr.number, head, base: pr.base.sha, depth: ctx.depth, round, open, ruleChanges, judgement })
-        : null
-    return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body, decision }
+    return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

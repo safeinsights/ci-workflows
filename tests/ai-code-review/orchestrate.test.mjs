@@ -374,45 +374,33 @@ describe('runReview with the judge', () => {
     const fullOnlyA = { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
     const clean = { diffs: fullOnlyA, finder: () => ({ findings: [] }) }
 
-    it('runs no judge and returns no decision when judging is off', async () => {
+    it('runs no judge when judging is off', async () => {
         const s = setup(clean)
-        const result = await runReview(s.ctx('pull_request', 'opened'))
+        await runReview(s.ctx('pull_request', 'opened'))
         assert.equal(countOf(s.prompts, 'judge.json'), 0)
-        assert.equal(result.decision, null)
     })
 
-    it('judges the full diff with the default guide and returns a decision', async () => {
+    it('judges the full diff with the default guide', async () => {
         const s = setup(clean)
-        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.equal(countOf(s.prompts, 'judge.json'), 3)
         const judgePrompt = s.prompts.find((p) => p.schemaPath === 'judge.json').prompt
         assert.match(judgePrompt, /`low`: a bug stays inside one screen/)
         assert.match(judgePrompt, /\/tmp\/full\.diff/)
-        assert.equal(result.decision.judge.impact, 'low')
-        assert.equal(result.decision.head, HEAD)
-        assert.equal(result.decision.pr, 7)
         assert.match(s.posted[0].body, /Risk: low \(judges: low, low, low; default guide\)\./)
     })
 
     it('uses the repo guide when the base commit has one', async () => {
         const s = setup({ ...clean, guideText: 'REPO GUIDE' })
-        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.match(s.prompts.find((p) => p.schemaPath === 'judge.json').prompt, /REPO GUIDE/)
-        assert.equal(result.decision.judge.guide, 'repo')
     })
 
     it('skips the judge when a blocking finding is open', async () => {
         const pre = { ...bug, severity: 'pre_existing' }
         const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
-        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.equal(countOf(s.prompts, 'judge.json'), 0)
-        assert.equal(result.decision.judge.guide, 'skipped')
-        assert.equal(result.decision.openPreExisting, 1)
-    })
-
-    it('returns no decision on a review event', async () => {
-        const s = setup({ ...clean, reviews: [approval] })
-        const result = await runReview(s.ctx('pull_request_review', 'submitted', { judging: true }))
-        assert.equal(result.decision ?? null, null)
+        assert.match(s.posted[0].body, /Risk: not judged\./)
     })
 })
