@@ -482,6 +482,40 @@ describe('runReview in enforce mode', () => {
         const s = setup({ ...clean, settingsText: 'not json' })
         await assert.rejects(runReview(s.ctx('pull_request', 'opened', enforce)), /ai-review\.json is not valid JSON/)
     })
+
+    it('fails when a finder run failed, though the other found nothing', async () => {
+        const finder = ({ prompt }) => {
+            if (prompt.includes('logic errors')) throw new Error('Bedrock error')
+            return { findings: [] }
+        }
+        const s = setup({ ...clean, finder })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 7\. 1 finder run\(s\) failed/)
+    })
+
+    it('keeps a finding on a file that the PR deletes', async () => {
+        const deleted = ['diff --git a/src/old.ts b/src/old.ts', 'deleted file mode 100644', '--- a/src/old.ts', '+++ /dev/null', '@@ -1,1 +0,0 @@', '-x', ''].join('\n')
+        const s = setup({
+            diffs: { [`${BASE}...${HEAD}`]: deleted },
+            finder: () => ({ findings: [{ ...bug, file: 'src/old.ts' }] }),
+            prFiles: [{ filename: 'src/old.ts', additions: 0, deletions: 1 }],
+        })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(s.posted[0].body, /Outside the diff:\n- \*\*Important\*\* `src\/old\.ts:1`/)
+    })
+
+    it('posts the review and fails when the gate cannot read the PR', async () => {
+        const s = setup(clean)
+        const ctx = s.ctx('pull_request', 'opened', enforce)
+        ctx.github = { ...ctx.github, pullFiles: async () => Promise.reject(new Error('HTTP 502')) }
+        const result = await runReview(ctx)
+        assert.equal(result.pass, false)
+        assert.equal(s.posted.length, 1)
+        assert.match(s.posted[0].body, /Needs a person\. The verdict is not available: HTTP 502/)
+        assert.match(result.reasons[0], /The verdict is not available: HTTP 502/)
+    })
 })
 
 describe('runReview in observe mode with the judge', () => {
@@ -490,5 +524,14 @@ describe('runReview in observe mode with the judge', () => {
         const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.equal(result.pass, true)
         assert.match(s.posted[0].body, /Needs a person: rule 2\./)
+    })
+
+    it('posts the review and keeps the v5 result when the gate cannot read the PR', async () => {
+        const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }) })
+        const ctx = s.ctx('pull_request', 'opened', { judging: true })
+        ctx.github = { ...ctx.github, pullCommits: async () => Promise.reject(new Error('HTTP 502')) }
+        const result = await runReview(ctx)
+        assert.equal(result.pass, true)
+        assert.match(s.posted[0].body, /The verdict is not available: HTTP 502/)
     })
 })

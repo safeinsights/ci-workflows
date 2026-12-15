@@ -362,7 +362,7 @@ Not reviewed, by design:
 - **PRs from forks.** GitHub issues no OIDC token to a run started from a fork, so the job skips them
   (`if:`) rather than failing at the credentials step. On public repos, external contributors' PRs get
   no bot review; push the branch into the repo to get one.
-- **Draft PRs**, until marked ready for review.
+- **Draft PRs**, until marked ready for review. (Enforce mode reviews drafts; see below.)
 - **PRs opened by bots** such as Dependabot: version bumps that a human gates anyway.
 
 Only PRs from branches in the same repository run, so the author already has write access. The
@@ -422,10 +422,14 @@ default branch.
 When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
 commit, so a PR cannot change it. The check then passes without a person only when all of these
 are true: the PR targets the default branch; the author and every commit are public members of
-`safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines; no
-Important or Pre-existing finding is open; and three judges rate the risk `low`. In all other
-cases the check fails until a person with write access approves the head commit and re-runs it.
-Forks, bots and drafts always need a person. Design:
+`safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines; every
+finder run completed and no Important or Pre-existing finding is open; and three judges rate the
+risk `low`. In all other cases the check fails until a person with write access approves the head
+commit and re-runs it. Forks and bots always need a person. Drafts get the full review, because a
+ruleset starts no run when a draft is marked ready; each push to a draft costs a review. A
+dismissed approval does not change a check that passed on it: re-run the check after you dismiss
+one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
+`workflow_call` input and a caller's `workflow_ref`. Design:
 [`docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md`](docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md).
 
 `.github/ai-review.json` (optional, read from the base commit; a file that does not parse fails the
@@ -440,14 +444,16 @@ commit.
 
 Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
 `**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`, `**/yarn.lock`,
-`pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`, `.codex/**`,
-`**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
+`**/bun.lock`, `**/bun.lockb`, `**/.yarnrc*`, `**/.pnpmfile.*`, `pnpm-workspace.yaml`, `**/.npmrc`,
+`.gitmodules`, `**/.nvmrc`, `**/.tool-versions`, `.codex/**`, `**/requirements*.txt`,
+`**/requirements*.in`, `**/pyproject.toml`, `**/uv.lock`, `**/poetry.lock`, `**/Pipfile`,
+`**/Pipfile.lock`, `**/Dockerfile*`, `**/docker-compose*.y*ml`, `**/compose*.y*ml`, `**/*.tf`.
 
 To turn it on for a repo, in one change window:
 
 1. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
    default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
-   release commit SHA.
+   release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.
 2. Set required approvals on the default branch to 0.
 3. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
 4. List in `CODEOWNERS` only the paths that must always have a person.

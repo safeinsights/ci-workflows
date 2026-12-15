@@ -49,6 +49,26 @@ describe('protectedHits', () => {
         ]
         assert.deepEqual(protectedHits(paths, []), paths)
     })
+    it('protects Python, Bun and Yarn manifests, pnpmfiles and Compose files', () => {
+        const paths = [
+            'pyproject.toml',
+            'svc/uv.lock',
+            'poetry.lock',
+            'Pipfile',
+            'Pipfile.lock',
+            'bun.lock',
+            'web/bun.lockb',
+            '.yarnrc.yml',
+            '.pnpmfile.cjs',
+            'docker-compose.yml',
+            'deploy/docker-compose.prod.yaml',
+            'compose.yaml',
+        ]
+        assert.deepEqual(protectedHits(paths, []), paths)
+    })
+    it('matches a path that holds a newline', () => {
+        assert.deepEqual(protectedHits(['.github/workflows/a\nb.yaml'], []), ['.github/workflows/a\nb.yaml'])
+    })
 })
 
 describe('parseGlobs', () => {

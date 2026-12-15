@@ -44,7 +44,21 @@ export async function runJudges(ctx, values, guide) {
     return { impact, guide: guide.source, votes, reach: worst?.reach ?? [], reasons }
 }
 
+// Limits that keep model text from filling the review body.
+export const MAX_REACH = 5
+export const MAX_REACH_TEXT = 200
+export const MAX_REASONS = 800
+
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim()
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+// The reach and the reasons let a person audit each pass.
 export function riskLine(j) {
     if (j.guide === 'skipped') return `Risk: not judged. ${j.reasons}`
-    return `Risk: ${j.impact} (judges: ${j.votes.join(', ') || 'none'}; ${j.guide} guide).`
+    const lines = [`Risk: ${j.impact} (judges: ${j.votes.join(', ') || 'none'}; ${j.guide} guide).`]
+    const reach = j.reach.slice(0, MAX_REACH).map((r) => cut(oneLine(r), MAX_REACH_TEXT))
+    if (j.reach.length > MAX_REACH) reach.push(`${j.reach.length - MAX_REACH} more`)
+    if (reach.length) lines.push(`Reach: ${reach.join('; ')}.`)
+    if (j.reasons) lines.push(`Reasons: ${cut(oneLine(j.reasons), MAX_REASONS)}`)
+    return lines.join('\n')
 }

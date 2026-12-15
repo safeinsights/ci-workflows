@@ -47,21 +47,29 @@ on `workflow_run`. A required workflow does the same job with less:
 
 ## Modes
 
-The same workflow file, `ai-code-review.yaml`, runs in two modes. The script finds the mode from
-`github.workflow_ref`, which a PR cannot change:
+The same workflow file, `ai-code-review.yaml`, runs in two modes:
 
-| mode      | how it runs                                                          | check result                     |
-| --------- | -------------------------------------------------------------------- | -------------------------------- |
-| `observe` | a caller in the repo uses it with `workflow_call`, as in v5          | the v5 rule; reports the verdict |
-| `enforce` | an org ruleset requires it; `workflow_ref` is the `ci-workflows` file | the v6 rule below                |
+| mode      | how it runs                                                 | check result                     |
+| --------- | ----------------------------------------------------------- | -------------------------------- |
+| `observe` | a caller in the repo uses it with `workflow_call`, as in v5 | the v5 rule; reports the verdict |
+| `enforce` | every other run, such as an org ruleset that requires it    | the v6 rule below                |
+
+The mode is `observe` only when the run has both signs of `workflow_call`: the `depth` input (a
+`workflow_call` run always has it from its default; a ruleset run has no inputs) and a
+`github.workflow_ref` that does not name the `ci-workflows` file. A PR cannot change
+`workflow_ref`. Every other run is `enforce`, so a wrong guess fails safe. The run logs
+`MODE=enforce` or `MODE=observe`.
 
 In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
 The review body says what `enforce` would do: `Would pass without a person.` or
 `Needs a person: <reason>`.
 
-In `enforce` the workflow runs from its own `on: pull_request` trigger, with types `opened`,
-`synchronize`, `reopened` and `ready_for_review`. It has no `pull_request_review` trigger (see
-Approval by a person).
+In `enforce` the workflow runs from its own `on: pull_request` trigger. A ruleset ignores `types`
+and starts the workflow only for `opened`, `synchronize` and `reopened`, so no run starts when a
+draft is marked ready. It has no `pull_request_review` trigger (see Approval by a person).
+
+The concurrency group includes `github.workflow_ref`, so a ruleset run and a repo's own
+`workflow_call` caller do not cancel each other.
 
 ## Settings
 
@@ -87,12 +95,19 @@ must be a pass or a failure that the rules below give.
 
 1. **Approval by a person.** The first step reads the reviews with `GITHUB_TOKEN`. When a person
    with write access approved the head commit, the check passes and no other step runs. This step
-   needs no OIDC token, so it works for forks and Dependabot.
-2. **PRs that always need a person.** A fork PR, a bot author or a draft fails the check with the
-   reason. A draft runs again when it is marked ready.
-3. **The review.** As in v5, with the changes in "Trust in enforce mode".
+   needs no OIDC token, so it works for forks and Dependabot. In `observe` this step runs only for
+   a `pull_request_review` event, as in v5.
+2. **PRs that always need a person.** A fork PR or a bot author fails the check with the reason.
+   A draft gets the full review, because no run starts when it is marked ready. GitHub does not
+   merge a draft, so its result is safe. The cost: each push to a draft starts a full review. In
+   `observe` a draft is skipped, as in v5.
+3. **The review.** As in v5, with the changes in "Trust in enforce mode". Before the review checks
+   out its own scripts into `.ai-code-review-tooling`, it fails if the PR checkout already has that
+   path: the checkout would follow a symlink there and delete PR files.
 4. **The gate.** The check passes only when every rule below is true. The script checks them in
-   this order and reports the first one that fails.
+   this order and reports the first one that fails. If the judge or the gate cannot read what it
+   needs (an API error), the review is still posted and the check fails with the reason. In
+   `observe` the review says that the verdict is not available and keeps the v5 result.
    1. The PR targets the default branch.
    2. The author is a public member of the `safeinsights` org (see Membership).
    3. Every commit passes the commit check (see Membership).
@@ -102,19 +117,24 @@ must be a pass or a failure that the rules below give.
    5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
       Renamed files count with their old path too.
    6. The PR changes at most `maxChangedLines` lines (additions plus deletions).
-   7. 0 open Important and 0 open Pre-existing findings.
+   7. Every finder run completed, and 0 open Important and 0 open Pre-existing findings. A failed
+      finder reviewed nothing, so its empty list is no proof. A finding on a file that the PR
+      deletes counts.
    8. The judged impact is `low`.
 
 Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`,
 `**/AGENTS.md`, `**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
-`**/yarn.lock`, `pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`,
-`.codex/**`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
+`**/yarn.lock`, `**/bun.lock`, `**/bun.lockb`, `**/.yarnrc*`, `**/.pnpmfile.*`, `pnpm-workspace.yaml`,
+`**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`, `.codex/**`, `**/requirements*.txt`,
+`**/requirements*.in`, `**/pyproject.toml`, `**/uv.lock`, `**/poetry.lock`, `**/Pipfile`,
+`**/Pipfile.lock`, `**/Dockerfile*`, `**/docker-compose*.y*ml`, `**/compose*.y*ml`, `**/*.tf`.
+A `*` or `**` also matches a newline in a path.
 
 A rule file that a root rule file imports with `@` is a rule file too.
 
 The review body ends with the result: `Passes without a person.` or `Needs a person: rule 5,
-src/lib/permissions.ts.` It also gives the judged impact, the reach and the reasons, so that a
-person can audit each merge.
+src/lib/permissions.ts.` It also gives the judged impact, the reach (at most 5 items) and the
+reasons (at most 800 characters), so that a person can audit each merge.
 
 ### Approval by a person
 
@@ -124,6 +144,10 @@ uses the same pinned file. A rerun of a check that already passed needs nothing.
 
 This keeps the check simple: a review event cannot turn a passing check into a failing one, and the
 check does not depend on state that another workflow can write.
+
+Limit: for the same reason, a dismissed approval or a later request for changes does not change a
+check that passed on the approval. With 0 required approvals the PR stays mergeable. The person who
+dismisses the approval must re-run the check; step 1 then finds no approval and the gate decides.
 
 ### Trust in enforce mode
 
@@ -247,8 +271,8 @@ For `enforce`, the default branch needs:
    `.github/ai-review.json` and optionally `.github/ai-review-risk.md`.
 3. Run in `observe` for at least two weeks. Compare each "Would pass without a person" with what
    the reviewer did.
-4. Confirm the open questions on a test repo: `require_code_owner_review` with 0 approvals, and a
-   re-run after an approval.
+4. Confirm the open questions on a test repo: `require_code_owner_review` with 0 approvals, a
+   re-run after an approval, and that the ruleset run logs `MODE=enforce`.
 5. Before `enforce`: change `CODEOWNERS` from `* @safeinsights/shotter-devs` to the protected paths
    only. This reverses OTTER-681, so the team must agree.
 6. Add the org ruleset (required workflow, management-app only), set required approvals to 0, and

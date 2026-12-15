@@ -16,6 +16,7 @@ const readRepoFile = createRepoReader(workspace)
 
 const mode = env.MODE
 if (mode !== 'observe' && mode !== 'enforce') throw new Error(`Unknown mode "${mode}".`)
+console.log(`MODE=${mode}`)
 
 const result = await runReview({
     event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),

@@ -10,6 +10,11 @@ export const BUILT_IN_PROTECTED = [
     '**/pnpm-lock.yaml',
     '**/package-lock.json',
     '**/yarn.lock',
+    '**/bun.lock',
+    '**/bun.lockb',
+    '**/.yarnrc*',
+    // A pnpmfile runs code during install.
+    '**/.pnpmfile.*',
     'pnpm-workspace.yaml',
     '**/.npmrc',
     '.gitmodules',
@@ -19,7 +24,14 @@ export const BUILT_IN_PROTECTED = [
     '.codex/**',
     '**/requirements*.txt',
     '**/requirements*.in',
+    '**/pyproject.toml',
+    '**/uv.lock',
+    '**/poetry.lock',
+    '**/Pipfile',
+    '**/Pipfile.lock',
     '**/Dockerfile*',
+    '**/docker-compose*.y*ml',
+    '**/compose*.y*ml',
     '**/*.tf',
 ]
 
@@ -47,7 +59,8 @@ export function globToRegExp(glob) {
             re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
         }
     }
-    return new RegExp(`^${re}$`)
+    // s: a newline in a path must not stop `.*` from matching.
+    return new RegExp(`^${re}$`, 's')
 }
 
 export function protectedHits(paths, extra) {

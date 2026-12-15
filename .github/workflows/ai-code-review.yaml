@@ -35,19 +35,24 @@ jobs:
       contents: read
       pull-requests: write
       id-token: write
-    # A PR cannot change workflow_ref: a ruleset run names this file, a workflow_call run names the
-    # caller. No job-level if: GitHub counts a skipped required job as a pass.
+    # Observe needs two signs of a workflow_call run: inputs (a ruleset run has none, and a workflow_call
+    # run always has depth from its default) and a workflow_ref that names the caller. Any other run
+    # is enforce, so a mistake fails safe. A PR cannot change workflow_ref.
+    # No job-level if: GitHub counts a skipped required job as a pass.
     env:
-      MODE: ${{ startsWith(github.workflow_ref, 'safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@') && 'enforce' || 'observe' }}
-    # One group for both events. A new push cancels the review in progress. A review event (an
+      MODE: ${{ (startsWith(github.workflow_ref, 'safeinsights/ci-workflows/.github/workflows/ai-code-review.yaml@') || !inputs.depth) && 'enforce' || 'observe' }}
+    # workflow_ref keeps a ruleset run and a repo's own caller in different groups, so neither cancels
+    # the other. A new push cancels the review in progress. In observe mode a review event (an
     # approval) waits for a running review and then reads its marker, so its result is the newer one.
     concurrency:
-      group: ai-code-review-${{ github.repository }}-${{ github.event.pull_request.number }}
+      group: ai-code-review-${{ github.repository }}-${{ github.event.pull_request.number }}-${{ github.workflow_ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      # Needs no OIDC token, so an approved fork or Dependabot PR can pass on a re-run.
+      # Needs no OIDC token, so an approved fork or Dependabot PR can pass on a re-run. Observe mode
+      # keeps v5: a pull_request event on an approved head still gets a review.
       - name: Check for a person's approval of the head commit
         id: approval
+        if: env.MODE == 'enforce' || github.event_name == 'pull_request_review'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -80,7 +85,9 @@ jobs:
           reason=""
           if [ "$FORK" = true ]; then reason="The PR comes from a fork."; fi
           if [ "$BOT" = true ]; then reason="The PR author is a bot."; fi
-          if [ "$DRAFT" = true ]; then reason="The PR is a draft. Mark it ready for review."; fi
+          # A ruleset starts no run when a draft is marked ready, so enforce mode reviews drafts.
+          # GitHub does not merge a draft, so its passed check is safe.
+          if [ "$DRAFT" = true ] && [ "$MODE" != enforce ]; then reason="The PR is a draft. Mark it ready for review."; fi
           if [ -z "$reason" ]; then exit 0; fi
           if [ "$MODE" = enforce ]; then
             echo "::error::$reason A person must approve the head commit, then re-run this check."
@@ -95,6 +102,16 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+
+      # The next checkout cleans .ai-code-review-tooling. If the PR adds that path as a symlink, the
+      # clean follows it and deletes PR files before Codex reads them.
+      - name: Refuse a PR that adds the tooling path
+        if: steps.approval.outputs.approved != 'true' && steps.eligible.outputs.skip != 'true'
+        run: |
+          if [ -e .ai-code-review-tooling ] || [ -L .ai-code-review-tooling ]; then
+            echo "::error::The PR adds .ai-code-review-tooling, which the review needs for its own scripts. Remove it."
+            exit 1
+          fi
 
       # GitHub gives a called workflow no context variable for its own commit (github.sha and
       # github.workflow_sha are the caller's), but the OIDC token names it in job_workflow_sha.

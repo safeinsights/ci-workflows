@@ -8,7 +8,8 @@ export function changedPaths(files) {
 const fail = (rule, reason) => ({ ok: false, rule, reason })
 
 export function autoPass(facts) {
-    const { pull, membership, files, protectedPaths, maxChangedLines, openImportant, openPreExisting, ruleChanges, impact } = facts
+    const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
+        facts
     if (pull.base.ref !== pull.base.repo.default_branch) return fail(1, 'The PR does not target the default branch.')
     if (membership?.startsWith('The author')) return fail(2, membership)
     if (membership) return fail(3, membership)
@@ -21,6 +22,8 @@ export function autoPass(facts) {
     if (ruleChanges.length) return fail(5, `The PR changes review rule files: ${ruleChanges.join(', ')}.`)
     const lines = files.reduce((n, f) => n + (f.additions ?? 0) + (f.deletions ?? 0), 0)
     if (lines > maxChangedLines) return fail(6, `The PR changes ${lines} lines; the limit is ${maxChangedLines}.`)
+    // A failed finder reviewed nothing, so its empty list is no proof that the code has no problem.
+    if (findersFailed) return fail(7, `${findersFailed} finder run(s) failed, so the review is not complete.`)
     if (openImportant || openPreExisting) {
         return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`)
     }
@@ -30,5 +33,6 @@ export function autoPass(facts) {
 
 export function verdictLine(result, mode) {
     if (result.ok) return mode === 'enforce' ? 'Passes without a person.' : 'Would pass without a person.'
+    if (result.error) return `Needs a person. ${result.error}`
     return `Needs a person: rule ${result.rule}. ${result.reason}`
 }

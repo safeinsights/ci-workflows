@@ -40,6 +40,9 @@ describe('autoPass', () => {
         assert.equal(ruleOf({ openImportant: 1 }), 7)
         assert.equal(ruleOf({ openPreExisting: 1 }), 7)
     })
+    it('rule 7: refuses a review in which a finder run failed', () => {
+        assert.equal(ruleOf({ findersFailed: 1 }), 7)
+    })
     it('rule 8: refuses any impact but low', () => {
         for (const impact of ['medium', 'high', 'unknown']) assert.equal(ruleOf({ impact }), 8)
     })
@@ -53,6 +56,7 @@ describe('verdictLine', () => {
             verdictLine({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'observe'),
             'Needs a person: rule 8. The judged impact is high.',
         )
+        assert.equal(verdictLine({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce'), 'Needs a person. The verdict is not available: HTTP 502')
     })
 })
 

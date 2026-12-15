@@ -65,7 +65,7 @@ function currentLine(id, verdictSets, fallback) {
     return fallback
 }
 
-async function runFinders(ctx, config, values, notes) {
+async function runFinders(ctx, config, values, notes, prFiles) {
     const runs = Array.from({ length: config.finders }, (_, i) =>
         withRetry(ctx.log, `Finder ${i + 1}`, async () => {
             const prompt = fill(ctx.templates.finder, { ...values, FOCUS: finderFocus(i, config.finders) })
@@ -79,8 +79,9 @@ async function runFinders(ctx, config, values, notes) {
     if (!ok.length) throw new Error(`All ${config.finders} finder runs failed: ${results[0].reason.message}`)
     const failed = results.length - ok.length
     if (failed) notes.push(`${failed} of ${results.length} finder runs failed, so this review may miss findings.`)
-    const exists = (file) => ctx.readRepoFile(file) !== null
-    return { runs: ok.length, findings: ok.flatMap((r) => r.value).map((f) => validFinding(f, exists)).filter(Boolean) }
+    // A file that the PR deletes is not in the checkout, but a finding on it is real.
+    const exists = (file) => prFiles.has(file) || ctx.readRepoFile(file) !== null
+    return { runs: ok.length, failed, findings: ok.flatMap((r) => r.value).map((f) => validFinding(f, exists)).filter(Boolean) }
 }
 
 async function runVerifiers(ctx, config, values, fresh, recheck) {
@@ -166,7 +167,7 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
     return runJudges(ctx, values, guide)
 }
 
-async function gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) {
+async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement }) {
     // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
     // the reviewed head, no push came before either read.
     const files = await ctx.github.pullFiles(pr.number)
@@ -187,6 +188,7 @@ async function gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) {
         files,
         protectedPaths: settings.protectedPaths,
         maxChangedLines: settings.maxChangedLines,
+        findersFailed,
         openImportant,
         openPreExisting: open.length - openImportant,
         ruleChanges,
@@ -197,8 +199,21 @@ async function gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) {
 function enforceResult(approved, gate, body) {
     if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
     if (gate.ok) return { pass: true, reasons: ['Passes without a person: low risk, no blocking findings.'], body }
-    const reason = `Needs a person: rule ${gate.rule}. ${gate.reason} A person must approve the head commit, then re-run this check.`
+    const reason = `${verdictLine(gate, 'enforce')} A person must approve the head commit, then re-run this check.`
     return { pass: false, reasons: [reason], body }
+}
+
+// An API or model error must not lose the findings: the review is still posted. Observe mode keeps
+// the v5 result; enforce mode fails, because the gate did not run.
+async function verdictRound(ctx, pr, settings, facts) {
+    try {
+        const judgement = await judgeRound(ctx, pr, facts)
+        return { judgement, gate: await gateRound(ctx, pr, settings, { ...facts, judgement }) }
+    } catch (err) {
+        ctx.log(`The verdict is not available (${err.message}).`)
+        const reason = `The verdict is not available: ${err.message}`
+        return { judgement: skippedJudgement(reason), gate: { ok: false, error: reason } }
+    }
 }
 
 export async function runReview(ctx) {
@@ -246,14 +261,17 @@ export async function runReview(ctx) {
     // finding in a file that no push changes again has no other way to close.
     let stillOpen = previous?.open ?? []
     let finderRuns = 0
+    let findersFailed = 0
 
     if (roundDiff.size > 0 || stillOpen.length) {
         const diffPath = await ctx.writeTemp('round.diff', roundText)
         const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
         let fresh = []
         if (roundDiff.size > 0) {
-            const found = await runFinders(ctx, config, { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }, notes)
+            const values = { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }
+            const found = await runFinders(ctx, config, values, notes, full)
             finderRuns = found.runs
+            findersFailed = found.failed
             const ownCode = found.findings.filter((f) => !baseAdded.get(f.file)?.has(f.line))
             // In a full-diff round every PR line counts as added, so a known fingerprint is always a repeat.
             fresh = dropRepeats(mergeDuplicates(ownCode), previous?.fingerprints ?? [], incremental ? prAdded : new Map())
@@ -287,8 +305,10 @@ export async function runReview(ctx) {
     }
     // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
-    const judgement = enforce || ctx.judge ? await judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) : null
-    const gate = judgement ? await gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) : null
+    const { judgement, gate } =
+        enforce || ctx.judge
+            ? await verdictRound(ctx, pr, settings, { fullText, rules, findersFailed, open, ruleChanges })
+            : { judgement: null, gate: null }
     const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
     const { review } = buildReview({ ...reviewInput, risk })
     await postReview(ctx, pr.number, review)

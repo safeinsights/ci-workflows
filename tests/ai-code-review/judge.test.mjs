@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { combineVotes, riskLine, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
+import { combineVotes, MAX_REACH, MAX_REACH_TEXT, MAX_REASONS, riskLine, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
 
 const guide = { source: 'repo', text: 'GUIDE TEXT' }
 const values = { PR: 7, REPO: 'o/r', TITLE: 'T', DESCRIPTION: 'D', DIFF_PATH: '/tmp/full.diff', RULES: 'R' }
@@ -78,5 +78,22 @@ describe('riskLine', () => {
         const j = { impact: 'medium', guide: 'default', votes: ['low', 'medium', 'low'], reach: [], reasons: '' }
         assert.equal(riskLine(j), 'Risk: medium (judges: low, medium, low; default guide).')
         assert.equal(riskLine(skippedJudgement('Not judged: findings are open.')), 'Risk: not judged. Not judged: findings are open.')
+    })
+
+    it('gives the reach and the reasons, on one line each', () => {
+        const j = { impact: 'low', guide: 'repo', votes: ['low', 'low', 'low'], reach: ['the settings\nscreen', 'nothing else'], reasons: 'Only a label.\nNo data.' }
+        assert.equal(
+            riskLine(j),
+            'Risk: low (judges: low, low, low; repo guide).\nReach: the settings screen; nothing else.\nReasons: Only a label. No data.',
+        )
+    })
+
+    it('limits the length of the reach and the reasons', () => {
+        const j = { impact: 'low', guide: 'repo', votes: ['low', 'low', 'low'], reach: Array(8).fill('x'.repeat(500)), reasons: 'y'.repeat(5000) }
+        const [, reach, reasons] = riskLine(j).split('\n')
+        assert.equal(reach.split('; ').length, MAX_REACH + 1)
+        assert.match(reach, /; 3 more\.$/)
+        assert.ok(reach.split('; ')[0].length <= 'Reach: '.length + MAX_REACH_TEXT)
+        assert.equal(reasons.length, 'Reasons: '.length + MAX_REASONS)
     })
 })
