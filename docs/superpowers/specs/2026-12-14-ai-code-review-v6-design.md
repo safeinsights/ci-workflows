@@ -130,7 +130,9 @@ Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLA
 `**/Pipfile.lock`, `**/Dockerfile*`, `**/docker-compose*.y*ml`, `**/compose*.y*ml`, `**/*.tf`.
 A `*` or `**` also matches a newline in a path.
 
-A rule file that a root rule file imports with `@` is a rule file too.
+A rule file that a root rule file imports with `@` is a rule file too. If a rule file is a symlink or
+is in a symlinked folder, the file that the symlinks lead to and each symlink on the way are rule
+files too.
 
 The review body ends with the result: `Passes without a person.` or `Needs a person: rule 5,
 src/lib/permissions.ts.` It also gives the judged impact, the reach (at most 5 items) and the

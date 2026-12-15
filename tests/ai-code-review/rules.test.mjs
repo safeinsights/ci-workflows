@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_RULE_CHARS, changedRuleFiles, collectRules, parseImports, renderRules } from '../../ai-code-review/rules.mjs'
+import { createRepoReader } from '../../ai-code-review/paths.mjs'
 
 const repo = (files) => (path) => (Object.hasOwn(files, path) ? files[path] : null)
 
@@ -43,7 +47,28 @@ describe('collectRules', () => {
 describe('changedRuleFiles', () => {
     it('finds rule files at any depth and imported files', () => {
         const changed = ['a/b/REVIEW.md', 'CLAUDE.md', 'CONVENTIONS.md', 'src/x.ts', 'docs/AGENTS.md']
-        assert.deepEqual(changedRuleFiles(changed, ['CONVENTIONS.md']), ['a/b/REVIEW.md', 'CLAUDE.md', 'CONVENTIONS.md', 'docs/AGENTS.md'])
+        assert.deepEqual(changedRuleFiles(changed, { imports: ['CONVENTIONS.md'] }), ['a/b/REVIEW.md', 'CLAUDE.md', 'CONVENTIONS.md', 'docs/AGENTS.md'])
+    })
+
+    describe('with symlinked rule files', () => {
+        const repo = mkdtempSync(join(tmpdir(), 'rules-'))
+        mkdirSync(join(repo, 'docs'))
+        mkdirSync(join(repo, 'lib'))
+        writeFileSync(join(repo, 'docs', 'policy.txt'), 'policy')
+        symlinkSync('docs/hop.txt', join(repo, 'REVIEW.md'))
+        symlinkSync('policy.txt', join(repo, 'docs', 'hop.txt'))
+        writeFileSync(join(repo, 'lib', 'REVIEW.md'), 'lib rules')
+        symlinkSync('lib', join(repo, 'src'))
+        writeFileSync(join(repo, 'lib', 'a.ts'), '')
+        const read = createRepoReader(repo)
+        const rules = collectRules(['src/a.ts'], read)
+        const changes = (files) => changedRuleFiles(files, rules, read.realPath)
+
+        it('records the real path of each rule file', () => assert.deepEqual(rules.sources, ['docs/policy.txt', 'lib/REVIEW.md']))
+        it('finds a change to the target of a rule symlink', () => assert.deepEqual(changes(['docs/policy.txt']), ['docs/policy.txt']))
+        it('finds a change to a link on the way to a rule file', () => assert.deepEqual(changes(['docs/hop.txt']), ['docs/hop.txt']))
+        it('finds a change to a symlinked folder that holds a rule file', () => assert.deepEqual(changes(['src']), ['src']))
+        it('ignores other files', () => assert.deepEqual(changes(['lib/a.ts', 'docs/other.txt']), []))
     })
 })
 

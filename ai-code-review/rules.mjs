@@ -43,12 +43,20 @@ export function collectRules(changedFiles, readRepoFile) {
             break
         }
     }
-    return { root, nested: [...nested.values()], imports: [...imports] }
+    const realPath = readRepoFile.realPath ?? ((path) => path)
+    const sources = [...root, ...nested.values()].map((r) => realPath(r.path)).filter((path) => path !== null)
+    return { root, nested: [...nested.values()], imports: [...imports], sources }
 }
 
-export function changedRuleFiles(changedFiles, imports) {
+// A rule file can be a symlink, or sit under a symlinked folder. A PR that changes the target, or a
+// link on the way to it, changes the rules as much as an edit of the rule file itself.
+export function changedRuleFiles(changedFiles, { imports, sources = [] }, realPath = (path) => path) {
     const imported = new Set(imports)
-    return changedFiles.filter((file) => RULE_FILE_NAMES.includes(posix.basename(file)) || imported.has(file))
+    const leadsToRule = (file) => {
+        const real = realPath(file)
+        return real !== null && sources.some((source) => source === real || source.startsWith(`${real}/`))
+    }
+    return changedFiles.filter((file) => RULE_FILE_NAMES.includes(posix.basename(file)) || imported.has(file) || leadsToRule(file))
 }
 
 export function renderRules({ root, nested }) {

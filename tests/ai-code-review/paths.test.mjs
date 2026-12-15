@@ -20,6 +20,10 @@ describe('createRepoReader', () => {
     it('follows a symlink that stays in the repo', () => assert.equal(read('src/inside.md'), 'rules'))
     it('refuses a symlinked file that points outside the repo', () => assert.equal(read('src/REVIEW.md'), null))
     it('refuses a path through a symlinked directory outside the repo', () => assert.equal(read('linked-dir/secret'), null))
+    it('gives the repo path behind a symlink', () => {
+        assert.equal(read.realPath('src/inside.md'), 'REVIEW.md')
+        assert.equal(read.realPath('src/REVIEW.md'), null)
+    })
     it('returns null for a missing file, a directory and an unsafe path', () => {
         assert.equal(read('nope.md'), null)
         assert.equal(read('src'), null)
