@@ -44,6 +44,8 @@ describe('protectedHits', () => {
             '.nvmrc',
             'a/.tool-versions',
             '.codex/config.toml',
+            'AGENTS.override.md',
+            'src/AGENTS.override.md',
         ]
         assert.deepEqual(protectedHits(paths, []), paths)
     })

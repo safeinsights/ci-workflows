@@ -13,9 +13,12 @@ export function codexEnv(env) {
     return copy
 }
 
+// project_doc_max_bytes=0: Codex would read AGENTS.md and AGENTS.override.md from the PR checkout as
+// instructions. The prompt carries the rules from rules.mjs instead.
 export function codexArgs({ model, cwd, schemaPath, outputPath }) {
     return [
         '--no-new-privs', '--', 'codex', 'exec', '--ephemeral', '--sandbox', 'read-only', '--model', model,
+        '-c', 'project_doc_max_bytes=0',
         '--cd', cwd, '--output-schema', schemaPath, '--output-last-message', outputPath, '-',
     ]
 }

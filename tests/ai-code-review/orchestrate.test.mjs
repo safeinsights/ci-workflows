@@ -29,6 +29,7 @@ function setup({
     settingsText = null,
     prFiles = [{ filename: 'src/a.ts', additions: 1, deletions: 0 }],
     members = ['ann'],
+    prCommits = [{ sha: HEAD, author: { login: 'ann' }, committer: { login: 'ann' } }],
 } = {}) {
     const posted = []
     const prompts = []
@@ -39,7 +40,7 @@ function setup({
             return text
         },
         pullFiles: async () => prFiles,
-        pullCommits: async () => [{ sha: 'c1', author: { login: 'ann' }, committer: { login: 'ann' } }],
+        pullCommits: async () => prCommits,
         isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
         permission: async (login) => (login === 'ann' ? 'write' : 'none'),
@@ -442,6 +443,14 @@ describe('runReview in enforce mode', () => {
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
         assert.equal(result.pass, false)
         assert.match(result.reasons[0], /Needs a person: rule 5\. The PR changes protected paths: src\/a\.ts\..*re-run this check/)
+    })
+
+    it('fails when the PR head moved during the review', async () => {
+        const moved = [{ sha: OLD, author: { login: 'ann' }, committer: { login: 'ann' } }]
+        const s = setup({ ...clean, prCommits: moved })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
     })
 
     it('fails when the author is not a public member', async () => {

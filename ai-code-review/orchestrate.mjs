@@ -167,7 +167,14 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
 }
 
 async function gateRound(ctx, pr, settings, { open, ruleChanges, judgement }) {
-    const [files, commits] = await Promise.all([ctx.github.pullFiles(pr.number), ctx.github.pullCommits(pr.number)])
+    // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
+    // the reviewed head, no push came before either read.
+    const files = await ctx.github.pullFiles(pr.number)
+    const commits = await ctx.github.pullCommits(pr.number)
+    const listedHead = commits.at(-1)?.sha
+    if (listedHead !== pr.head.sha) {
+        return { ok: false, rule: 4, reason: `The PR head is now ${listedHead}, not the reviewed ${pr.head.sha}.` }
+    }
     const membership = await membershipProblem({
         author: pr.user.login,
         commits,

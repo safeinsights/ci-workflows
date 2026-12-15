@@ -4,6 +4,7 @@ export const BUILT_IN_PROTECTED = [
     '**/CODEOWNERS',
     '**/CLAUDE.md',
     '**/AGENTS.md',
+    '**/AGENTS.override.md',
     '**/REVIEW.md',
     '**/package.json',
     '**/pnpm-lock.yaml',

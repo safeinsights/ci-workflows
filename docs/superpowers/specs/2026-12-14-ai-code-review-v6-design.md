@@ -96,8 +96,9 @@ must be a pass or a failure that the rules below give.
    1. The PR targets the default branch.
    2. The author is a public member of the `safeinsights` org (see Membership).
    3. Every commit passes the commit check (see Membership).
-   4. The file list is complete: the API lists as many files as the PR's `changed_files` (the list
-      stops at 3000).
+   4. The file and commit lists are for the reviewed head: the last listed commit is the head that
+      was reviewed, and the API lists as many files as the PR's `changed_files` (the list stops at
+      3000).
    5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
       Renamed files count with their old path too.
    6. The PR changes at most `maxChangedLines` lines (additions plus deletions).
@@ -105,7 +106,7 @@ must be a pass or a failure that the rules below give.
    8. The judged impact is `low`.
 
 Built-in protected paths, for every repo: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`,
-`**/AGENTS.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
+`**/AGENTS.md`, `**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`,
 `**/yarn.lock`, `pnpm-workspace.yaml`, `**/.npmrc`, `.gitmodules`, `**/.nvmrc`, `**/.tool-versions`,
 `.codex/**`, `**/requirements*.txt`, `**/requirements*.in`, `**/Dockerfile*`, `**/*.tf`.
 
@@ -222,6 +223,8 @@ For `enforce`, the default branch needs:
   its risk guide or its trigger.
 - The gate reads nothing that another workflow can write: the marker only hides repeat comments.
 - Codex child processes get no GitHub token, as in v5.
+- Codex runs with `project_doc_max_bytes=0`, so it does not read `AGENTS.md` or `AGENTS.override.md`
+  from the PR checkout as instructions. The prompt carries the rules from the rule files.
 - Prompt injection: a PR can try to talk the judge into `low`. The rules that do not use a model
   (membership, protected paths, size, findings) limit what such a PR can reach.
 - A member can re-run the check until the judges vote `low`. Each run costs model calls, and the
