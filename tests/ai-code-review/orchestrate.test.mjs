@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { fingerprint } from '../../ai-code-review/findings.mjs'
 import { readMarker, writeMarker } from '../../ai-code-review/marker.mjs'
-import { runReview } from '../../ai-code-review/orchestrate.mjs'
+import { DEPTHS, runReview, VERIFIER_MODEL } from '../../ai-code-review/orchestrate.mjs'
 
 const BASE = '1'.repeat(40)
 const OLD = '2'.repeat(40)
@@ -93,6 +93,15 @@ function setup({
 }
 
 const countOf = (prompts, schemaPath) => prompts.filter((p) => p.schemaPath === schemaPath).length
+
+describe('models', () => {
+    it('uses Terra for the quick finder and Sol for all other finders and the verifiers', () => {
+        assert.equal(DEPTHS.quick.finderModel, 'openai.gpt-6.1-terra')
+        assert.equal(DEPTHS.standard.finderModel, 'openai.gpt-6.2-sol')
+        assert.equal(DEPTHS.deep.finderModel, 'openai.gpt-6.2-sol')
+        assert.equal(VERIFIER_MODEL, 'openai.gpt-6.2-sol')
+    })
+})
 
 describe('runReview on pull_request', () => {
     const fullOnlyA = { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
