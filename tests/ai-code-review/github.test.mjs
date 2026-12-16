@@ -103,13 +103,6 @@ describe('createGitHub', () => {
         await assert.rejects(gh.dismissReview(7, 42, 'why'), GitHubError)
     })
 
-    it('reads the labels of a PR', async () => {
-        const { calls, fetchImpl } = fakeFetch([{ body: [{ name: 'human-review' }] }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.deepEqual(await gh.pullLabels(7), [{ name: 'human-review' }])
-        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/issues/7/labels?per_page=100&page=1')
-    })
-
     it('reads the files and the commits of a PR page by page', async () => {
         const files = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }))
         const { calls, fetchImpl } = fakeFetch([{ body: files }, { body: [{ filename: 'last' }] }, { body: [{ sha: 'c1' }] }])

@@ -181,12 +181,9 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
         commits,
         isMember: (login) => ctx.github.isPublicMember(ORG, login),
     })
-    // Read now, not from the event: a person can add the label while the review runs.
-    const labels = (await ctx.github.pullLabels(pr.number)).map((l) => l.name)
     const openImportant = importantCount(open)
     return autoPass({
         pull: pr,
-        labels,
         membership,
         files,
         protectedPaths: settings.protectedPaths,

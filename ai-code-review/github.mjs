@@ -79,8 +79,6 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             })
         },
 
-        pullLabels: (n) => pages(`/repos/${repo}/issues/${n}/labels`, `Listing the labels of PR ${n}`, 3),
-
         // GitHub makes the label if the repo does not have it.
         async addLabel(pr, label) {
             await json(`/repos/${repo}/issues/${pr}/labels`, `Adding the label ${label} to PR ${pr}`, { method: 'POST', body: { labels: [label] } })

@@ -29,7 +29,6 @@ function setup({
     settingsText = null,
     prFiles = [{ filename: 'src/a.ts', additions: 1, deletions: 0 }],
     members = ['ann'],
-    prLabels = [],
     prCommits = [{ sha: HEAD, author: { login: 'ann' }, committer: { login: 'ann' } }],
 } = {}) {
     const posted = []
@@ -39,7 +38,6 @@ function setup({
     const github = {
         addLabel: async (pr, label) => labels.push([pr, label]),
         dismissReview: async (pr, id, message) => dismissed.push([pr, id, message]),
-        pullLabels: async () => prLabels.map((name) => ({ name })),
         fileAt: async (path) => {
             const text = path === '.github/ai-review.json' ? settingsText : guideText
             if (text instanceof Error) throw text
@@ -464,22 +462,6 @@ describe('runReview in enforce mode', () => {
         const ctx = s.ctx('pull_request', 'synchronize', enforce)
         ctx.github = { ...ctx.github, dismissReview: async () => Promise.reject(new Error('HTTP 403')) }
         await assert.rejects(runReview(ctx), /Could not dismiss the bot approval 99 \(HTTP 403\)\. A person must dismiss it\./)
-    })
-
-    it('reviews and judges a PR with the label human-review, but does not pass it', async () => {
-        const s = setup({ ...clean, prLabels: ['bug', 'human-review'] })
-        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
-        assert.equal(countOf(s.prompts, 'finder.json'), 2)
-        assert.equal(countOf(s.prompts, 'judge.json'), 3)
-        assert.equal(result.pass, false)
-        assert.match(result.reasons[0], /rule 0\. The PR has the label human-review\..*re-run this check/)
-        assert.equal(s.posted.length, 1)
-    })
-
-    it('passes a labelled PR once a person approves the head', async () => {
-        const s = setup({ ...clean, prLabels: ['human-review'], reviews: [approval] })
-        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
-        assert.equal(result.pass, true)
     })
 
     describe('with medium impact', () => {

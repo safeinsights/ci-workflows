@@ -18,10 +18,6 @@ const ruleOf = (overrides) => autoPass({ ...facts, ...overrides }).rule
 
 describe('autoPass', () => {
     it('passes when every rule passes', () => assert.deepEqual(autoPass(facts), { ok: true, impact: 'low' }))
-    it('rule 0: refuses a PR with the label human-review', () => {
-        assert.equal(ruleOf({ labels: ['human-review'] }), 0)
-        assert.deepEqual(autoPass({ ...facts, labels: ['bug'] }), { ok: true, impact: 'low' })
-    })
     it('rule 1: refuses a PR that does not target the default branch', () => {
         assert.equal(ruleOf({ pull: { ...pull, base: { ref: 'dev', repo: { default_branch: 'main' } } } }), 1)
     })

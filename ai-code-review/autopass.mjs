@@ -8,15 +8,11 @@ export function changedPaths(files) {
 
 const fail = (rule, reason) => ({ ok: false, rule, reason })
 
-// A person adds this label to make sure that a person approves the PR. The review still runs.
-export const HUMAN_APPROVAL_LABEL = 'human-review'
-
 export function autoPass(facts) {
-    const { pull, labels = [], membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
+    const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
         facts
     // The fallbacks are the strictest values, for a caller that leaves the settings out.
     const { maxAutoPassImpact = 'low', maxChangedLinesMedium = 0, testPaths = [] } = facts
-    if (labels.includes(HUMAN_APPROVAL_LABEL)) return fail(0, `The PR has the label ${HUMAN_APPROVAL_LABEL}.`)
     if (pull.base.ref !== pull.base.repo.default_branch) return fail(1, 'The PR does not target the default branch.')
     if (membership?.startsWith('The author')) return fail(2, membership)
     if (membership) return fail(3, membership)

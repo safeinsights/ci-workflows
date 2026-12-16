@@ -421,21 +421,15 @@ default branch.
 
 When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
 commit, so a PR cannot change it. The check then passes and approves the PR (an `APPROVE` review by
-github-actions[bot]) only when all of these are true: the PR does not have the label
-`human-review`; the PR targets the default branch; the author and every commit are public members
-of `safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines;
+github-actions[bot]) only when all of these are true: the PR targets the default branch; the
+author and every commit are public members of `safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines;
 every finder run completed and no Important or Pre-existing finding is open; and no judge rates
 the risk `high` (see `maxAutoPassImpact` below). In all other cases the review is a comment, the
 check dismisses the bot's earlier approvals of the PR, and the check fails until a person with
 write access approves the head commit and re-runs it. Observe mode never approves and never
-dismisses. Forks and bots always need a person.
-
-When a person adds the label `human-review`, `human-review-label.yaml` dismisses the bot's
-approvals at once, with no AI. Later AI reviews of the PR do not approve it while the label is
-there. Drafts get the full review, because a
-ruleset starts no run when a draft is marked ready; each push to a draft costs a review. A
-dismissed approval does not change a check that passed on it: re-run the check after you dismiss
-one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
+dismisses. Forks and bots always need a person. Drafts get the full review, because a ruleset
+starts no run when a draft is marked ready; each push to a draft costs a review. A dismissed
+approval does not change a check that passed on it: re-run the check after you dismiss one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
 `workflow_call` input and a caller's `workflow_ref`. Design:
 [`docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md`](docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md).
 
@@ -477,9 +471,8 @@ To turn it on for a repo, in one change window:
    in a PR branch can then approve as github-actions[bot] too; the required check in step 2 still
    fails such a PR unless the gate passes or a person approves.
 2. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
-   default branch, with workflows `.github/workflows/ai-code-review.yaml` and
-   `.github/workflows/human-review-label.yaml` from this repo, pinned to a release commit SHA. On
-   the first PR, confirm that the run logs `MODE=enforce`.
+   default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
+   release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.
 3. Set required approvals on the default branch to 1, and turn on "Dismiss stale pull request
    approvals when new commits are pushed".
 4. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
