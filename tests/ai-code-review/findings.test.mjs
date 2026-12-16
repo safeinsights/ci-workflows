@@ -77,6 +77,12 @@ describe('absorbOpen', () => {
     it('keeps a matching finding more than 3 lines away as a new finding', () => {
         assert.deepEqual(absorbOpen([f({ line: 40 })], [open]), { findings: [f({ line: 40 })], open: [open] })
     })
+    it('absorbs a Pre-existing finding only into a Pre-existing open finding', () => {
+        const pre = { ...open, severity: 'pre_existing' }
+        const found = f({ line: 11, severity: 'pre_existing' })
+        assert.deepEqual(absorbOpen([found], [pre]), { findings: [], open: [{ ...pre, line: 11 }] })
+        assert.deepEqual(absorbOpen([found], [open]), { findings: [found], open: [open] })
+    })
 })
 
 describe('dropRepeats', () => {

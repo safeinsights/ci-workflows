@@ -16,10 +16,32 @@ const bot = (state) => ({ user: { login: 'github-actions[bot]', type: 'Bot' }, s
 const approval = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: HEAD, author_association: 'CONTRIBUTOR', body: '' }
 const verdictsFor = (prompt, verdict) => [...prompt.matchAll(/"id": "(\w+)"/g)].map((m) => ({ id: m[1], verdict, reason: 'r' }))
 
-function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }), verifier, createReview, files, status = 'ahead' } = {}) {
+function setup({
+    reviews = [],
+    diffs = {},
+    finder = () => ({ findings: [bug] }),
+    verifier,
+    createReview,
+    files,
+    status = 'ahead',
+    judge,
+    guideText = null,
+    settingsText = null,
+    prFiles = [{ filename: 'src/a.ts', additions: 1, deletions: 0 }],
+    members = ['ann'],
+    prCommits = [{ sha: HEAD, author: { login: 'ann' }, committer: { login: 'ann' } }],
+} = {}) {
     const posted = []
     const prompts = []
     const github = {
+        fileAt: async (path) => {
+            const text = path === '.github/ai-review.json' ? settingsText : guideText
+            if (text instanceof Error) throw text
+            return text
+        },
+        pullFiles: async () => prFiles,
+        pullCommits: async () => prCommits,
+        isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
         permission: async (login) => (login === 'ann' ? 'write' : 'none'),
         listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
@@ -31,22 +53,38 @@ function setup({ reviews = [], diffs = {}, finder = () => ({ findings: [bug] }),
         createReview: createReview ?? (async (_pr, review) => (posted.push(review), { ok: true })),
     }
     const confirmAll = ({ prompt }) => ({ verdicts: verdictsFor(prompt, 'confirm') })
+    const lowJudge = () => ({ impact: 'low', reach: ['one screen'], reasons: 'small' })
     const codex = async (call) => {
         prompts.push(call)
-        return call.schemaPath === 'finder.json' ? finder(call) : (verifier ?? confirmAll)(call)
+        if (call.schemaPath === 'finder.json') return finder(call)
+        if (call.schemaPath === 'judge.json') return (judge ?? lowJudge)(call)
+        return (verifier ?? confirmAll)(call)
     }
     const repoFiles = files ?? { 'src/a.ts': 'code', 'src/b.ts': 'code', 'REVIEW.md': 'rules' }
-    const ctx = (eventName, action) => ({
-        event: { action, pull_request: { number: 7, title: 'T', body: 'D', base: { sha: BASE }, head: { sha: HEAD } } },
+    const ctx = (eventName, action, { judging = false, mode = 'observe' } = {}) => ({
+        event: {
+            action,
+            pull_request: {
+                number: 7,
+                title: 'T',
+                body: 'D',
+                user: { login: 'ann' },
+                changed_files: 1,
+                base: { sha: BASE, ref: 'main', repo: { default_branch: 'main' } },
+                head: { sha: HEAD },
+            },
+        },
         eventName,
         repo: 'o/r',
         depth: 'standard',
+        mode,
         github,
         codex,
         readRepoFile: (p) => repoFiles[p] ?? null,
         writeTemp: (name) => `/tmp/${name}`,
-        templates: { finder: 'F {{FOCUS}} {{RULES}}', verifier: 'V {{FINDINGS}}' },
-        schemas: { finder: 'finder.json', verifier: 'verifier.json' },
+        judge: judging,
+        templates: { finder: 'F {{FOCUS}} {{RULES}}', verifier: 'V {{FINDINGS}}', judge: 'J {{GUIDE}} {{DIFF_PATH}}' },
+        schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
     return { ctx, posted, prompts }
@@ -66,6 +104,24 @@ describe('runReview on pull_request', () => {
         assert.equal(s.posted[0].comments.length, 1)
         assert.equal(readMarker(s.posted[0].body).open.length, 1)
         assert.equal(result.pass, false)
+    })
+
+    it('keeps a Pre-existing finding open without failing the check', async () => {
+        const pre = { ...bug, severity: 'pre_existing', summary: 'Caller crashes' }
+        const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
+        const result = await runReview(s.ctx('pull_request', 'opened'))
+        assert.deepEqual(readMarker(s.posted[0].body).open.map((o) => o.severity), ['pre_existing'])
+        assert.equal(result.pass, true)
+    })
+
+    it('rechecks a stored Pre-existing finding with its own severity', async () => {
+        const open = [{ fingerprint: 'f'.repeat(16), file: 'src/a.ts', line: 1, summary: 'Old', severity: 'pre_existing' }]
+        const prior = bot({ head: OLD, round: 1, open, fingerprints: [] })
+        const s = setup({ reviews: [prior], diffs: { ...fullOnlyA, [`${OLD}...${HEAD}`]: '' } })
+        const result = await runReview(s.ctx('pull_request', 'synchronize'))
+        assert.match(s.prompts[0].prompt, /"severity": "pre_existing"/)
+        assert.deepEqual(readMarker(s.posted[0].body).open, open)
+        assert.equal(result.pass, true)
     })
 
     it('drops findings that fewer than 2 verifiers confirm', async () => {
@@ -301,8 +357,8 @@ describe('runReview on pull_request', () => {
     })
 
     it('rejects an unknown depth', async () => {
-        const s = setup({ diffs: fullOnlyA })
-        await assert.rejects(runReview({ ...s.ctx('pull_request', 'opened'), depth: 'huge' }), /Unknown depth "huge"/)
+        const s = setup({ diffs: fullOnlyA, settingsText: '{"depth":"huge"}' })
+        await assert.rejects(runReview(s.ctx('pull_request', 'opened')), /depth must be quick, standard or deep/)
     })
 })
 
@@ -331,5 +387,151 @@ describe('runReview on pull_request_review', () => {
         const open = [{ fingerprint: 'f'.repeat(16), file: 'src/a.ts', line: 1, summary: 'Old' }]
         const s = setup({ diffs, reviews: [bot({ head: HEAD, round: 1, open, fingerprints: [] }), approval] })
         assert.equal((await runReview(s.ctx('pull_request_review', 'submitted'))).pass, true)
+    })
+})
+
+describe('runReview with the judge', () => {
+    const fullOnlyA = { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
+    const clean = { diffs: fullOnlyA, finder: () => ({ findings: [] }) }
+
+    it('runs no judge when judging is off', async () => {
+        const s = setup(clean)
+        await runReview(s.ctx('pull_request', 'opened'))
+        assert.equal(countOf(s.prompts, 'judge.json'), 0)
+    })
+
+    it('judges the full diff with the default guide', async () => {
+        const s = setup(clean)
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.equal(countOf(s.prompts, 'judge.json'), 3)
+        const judgePrompt = s.prompts.find((p) => p.schemaPath === 'judge.json').prompt
+        assert.match(judgePrompt, /`low`: a bug stays inside one screen/)
+        assert.match(judgePrompt, /\/tmp\/full\.diff/)
+        assert.match(s.posted[0].body, /Risk: low \(judges: low, low, low; default guide\)\./)
+    })
+
+    it('uses the repo guide when the base commit has one', async () => {
+        const s = setup({ ...clean, guideText: 'REPO GUIDE' })
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.match(s.prompts.find((p) => p.schemaPath === 'judge.json').prompt, /REPO GUIDE/)
+    })
+
+    it('skips the judge when a blocking finding is open', async () => {
+        const pre = { ...bug, severity: 'pre_existing' }
+        const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.equal(countOf(s.prompts, 'judge.json'), 0)
+        assert.match(s.posted[0].body, /Risk: not judged\./)
+    })
+})
+
+describe('runReview in enforce mode', () => {
+    const fullOnlyA = { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }
+    const clean = { diffs: fullOnlyA, finder: () => ({ findings: [] }) }
+    const enforce = { mode: 'enforce' }
+
+    it('passes a clean low-risk PR without a person', async () => {
+        const s = setup(clean)
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(countOf(s.prompts, 'judge.json'), 3)
+        assert.equal(result.pass, true)
+        assert.match(s.posted[0].body, /Passes without a person\./)
+    })
+
+    it('fails a low-risk PR that changes a protected path, and says a person must approve', async () => {
+        const s = setup({ ...clean, settingsText: '{"protectedPaths":["src/a.ts"]}' })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /Needs a person: rule 5\. The PR changes protected paths: src\/a\.ts\..*re-run this check/)
+    })
+
+    it('fails when the PR head moved during the review', async () => {
+        const moved = [{ sha: OLD, author: { login: 'ann' }, committer: { login: 'ann' } }]
+        const s = setup({ ...clean, prCommits: moved })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
+    })
+
+    it('fails when the author is not a public member', async () => {
+        const s = setup({ ...clean, members: [] })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.match(result.reasons[0], /rule 2\. The author ann is not a public member/)
+    })
+
+    it('does not trust a marker: reviews the full diff and gates on this round only', async () => {
+        const prior = bot({ head: HEAD, round: 1, open: [], fingerprints: [fingerprint(bug)] })
+        const s = setup({ reviews: [prior], diffs: fullOnlyA })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.equal(result.pass, false)
+        // The repeat is not posted inline again, but it is still open.
+        assert.equal(s.posted[0].comments.length, 0)
+        assert.match(s.posted[0].body, /Still open from earlier rounds:/)
+        assert.equal(readMarker(s.posted[0].body).open.length, 1)
+    })
+
+    it('passes an approved head without Codex', async () => {
+        const s = setup({ ...clean, reviews: [approval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, true)
+        assert.equal(s.prompts.length, 0)
+    })
+
+    it('fails when the settings file cannot be parsed', async () => {
+        const s = setup({ ...clean, settingsText: 'not json' })
+        await assert.rejects(runReview(s.ctx('pull_request', 'opened', enforce)), /ai-review\.json is not valid JSON/)
+    })
+
+    it('fails when a finder run failed, though the other found nothing', async () => {
+        const finder = ({ prompt }) => {
+            if (prompt.includes('logic errors')) throw new Error('Bedrock error')
+            return { findings: [] }
+        }
+        const s = setup({ ...clean, finder })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 7\. 1 finder run\(s\) failed/)
+    })
+
+    it('keeps a finding on a file that the PR deletes', async () => {
+        const deleted = ['diff --git a/src/old.ts b/src/old.ts', 'deleted file mode 100644', '--- a/src/old.ts', '+++ /dev/null', '@@ -1,1 +0,0 @@', '-x', ''].join('\n')
+        const s = setup({
+            diffs: { [`${BASE}...${HEAD}`]: deleted },
+            finder: () => ({ findings: [{ ...bug, file: 'src/old.ts' }] }),
+            prFiles: [{ filename: 'src/old.ts', additions: 0, deletions: 1 }],
+        })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(s.posted[0].body, /Outside the diff:\n- \*\*Important\*\* `src\/old\.ts:1`/)
+    })
+
+    it('posts the review and fails when the gate cannot read the PR', async () => {
+        const s = setup(clean)
+        const ctx = s.ctx('pull_request', 'opened', enforce)
+        ctx.github = { ...ctx.github, pullFiles: async () => Promise.reject(new Error('HTTP 502')) }
+        const result = await runReview(ctx)
+        assert.equal(result.pass, false)
+        assert.equal(s.posted.length, 1)
+        assert.match(s.posted[0].body, /Needs a person\. The verdict is not available: HTTP 502/)
+        assert.match(result.reasons[0], /The verdict is not available: HTTP 502/)
+    })
+})
+
+describe('runReview in observe mode with the judge', () => {
+    it('reports what enforce mode would do and keeps the v5 result', async () => {
+        const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [] })
+        const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.equal(result.pass, true)
+        assert.match(s.posted[0].body, /Needs a person: rule 2\./)
+    })
+
+    it('posts the review and keeps the v5 result when the gate cannot read the PR', async () => {
+        const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }) })
+        const ctx = s.ctx('pull_request', 'opened', { judging: true })
+        ctx.github = { ...ctx.github, pullCommits: async () => Promise.reject(new Error('HTTP 502')) }
+        const result = await runReview(ctx)
+        assert.equal(result.pass, true)
+        assert.match(s.posted[0].body, /The verdict is not available: HTTP 502/)
     })
 })

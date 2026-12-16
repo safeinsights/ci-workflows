@@ -7,7 +7,8 @@ function fakeFetch(responses) {
     const fetchImpl = async (url, init) => {
         calls.push({ url, init })
         const r = responses.shift()
-        return new Response(typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status ?? 200 })
+        const text = r.body === null ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body)
+        return new Response(text, { status: r.status ?? 200 })
     }
     return { calls, fetchImpl }
 }
@@ -33,6 +34,21 @@ describe('createGitHub', () => {
         const { fetchImpl } = fakeFetch([{ status: 404, body: 'nope' }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
         await assert.rejects(gh.diff('x', 'y'), (err) => err instanceof GitHubError && err.status === 404)
+    })
+
+    it('reads a file at a ref as raw text, and returns null for 404', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: 'guide text' }, { status: 404, body: 'nope' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal(await gh.fileAt('.github/ai-review-risk.md', 'b1'), 'guide text')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/contents/.github/ai-review-risk.md?ref=b1')
+        assert.equal(calls[0].init.headers.accept, 'application/vnd.github.raw+json')
+        assert.equal(await gh.fileAt('x.md', 'b1'), null)
+    })
+
+    it('throws for a file read that fails with another status', async () => {
+        const { fetchImpl } = fakeFetch([{ status: 500, body: 'boom' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        await assert.rejects(gh.fileAt('x.md', 'b1'), (err) => err instanceof GitHubError && err.status === 500)
     })
 
     it('reads every page of reviews', async () => {
@@ -65,5 +81,24 @@ describe('createGitHub', () => {
         assert.deepEqual(JSON.parse(calls[0].init.body), { body: 'b' })
         assert.deepEqual(await gh.createReview(7, { body: 'b' }), { ok: false, message: 'line not in diff' })
         await assert.rejects(gh.createReview(7, { body: 'b' }), GitHubError)
+    })
+
+    it('reads the files and the commits of a PR page by page', async () => {
+        const files = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }))
+        const { calls, fetchImpl } = fakeFetch([{ body: files }, { body: [{ filename: 'last' }] }, { body: [{ sha: 'c1' }] }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal((await gh.pullFiles(7)).length, 101)
+        assert.deepEqual(await gh.pullCommits(7), [{ sha: 'c1' }])
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls/7/files?per_page=100&page=1')
+        assert.equal(calls[2].url, 'https://api.github.com/repos/o/r/pulls/7/commits?per_page=100&page=1')
+    })
+
+    it('checks public org membership: 204 yes, 404 no, other statuses throw', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ status: 204, body: null }, { status: 404, body: '' }, { status: 500, body: 'x' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.equal(await gh.isPublicMember('safeinsights', 'ann'), true)
+        assert.equal(await gh.isPublicMember('safeinsights', 'bob'), false)
+        await assert.rejects(gh.isPublicMember('safeinsights', 'cy'), (err) => err.status === 500)
+        assert.equal(calls[0].url, 'https://api.github.com/orgs/safeinsights/public_members/ann')
     })
 })

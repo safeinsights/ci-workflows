@@ -11,6 +11,12 @@ const STATE = {
 }
 
 describe('marker', () => {
+    it('keeps the severity of an open finding and refuses an unknown one', () => {
+        const pre = { ...STATE, open: [{ ...STATE.open[0], severity: 'pre_existing' }] }
+        assert.deepEqual(readMarker(writeMarker(pre)), pre)
+        assert.equal(readMarker(writeMarker({ ...STATE, open: [{ ...STATE.open[0], severity: 'nit' }] })), null)
+    })
+
     it('round-trips a state', () => {
         assert.deepEqual(readMarker(`text\n\n${writeMarker(STATE)}`), STATE)
     })

@@ -1,5 +1,9 @@
 import { readMarker } from './marker.mjs'
 
+// v5 markers tracked only Important findings, so an entry without severity is Important.
+export const severityOf = (o) => o.severity ?? 'important'
+export const importantCount = (open) => open.filter((o) => severityOf(o) === 'important').length
+
 export const BOT_LOGIN = 'github-actions[bot]'
 const DECIDING = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 // On a public repo anyone can submit an approval; only people with write access count. Ask for the

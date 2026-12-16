@@ -19,7 +19,7 @@ The maintainers of the repository wrote these rules. Obey them: they can name pa
 
 Report problems in the changed lines and in their direct consequences. For each finding:
 
-- `file`: the path from the repository root. `line`: a line number in the current version of that file.
+- `file`: the path from the repository root. `line`: a line number in the current version of that file. For a problem that a file deletion causes, report it in the file that breaks. If the problem is only in the deleted file, give its path and a line from the diff.
 - `severity`: `important` for a bug, a security problem or a broken rule that this pull request adds or makes worse; `pre_existing` for a real bug in code that the pull request did not change but touches or depends on; `nit` for a small problem that is worth a fix. Report at most 3 nits.
 - `summary`: one sentence that states the problem.
 - `evidence`: the code that shows the problem and why it fails, with a concrete input or state when you can. The evidence must come from code you read, not from a name or a guess.

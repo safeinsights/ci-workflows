@@ -90,6 +90,22 @@ describe('filterDiffText', () => {
         assert.deepEqual([...parseDiff(text).keys()], ['b.ts'])
     })
 
+    it('splits only at a header that starts a line', () => {
+        // Carriage return, line separator, paragraph separator.
+        for (const sep of [0x0d, 0x2028, 0x2029].map((c) => String.fromCharCode(c))) {
+            const hidden = [
+                'diff --git a/b.ts b/b.ts',
+                '--- a/b.ts',
+                '+++ b/b.ts',
+                '@@ -1,0 +1,2 @@',
+                `+// note${sep}diff --git a/none b/none`,
+                '+secret()',
+                '',
+            ].join('\n')
+            assert.equal(filterDiffText(hidden, new Set(['b.ts'])), hidden)
+        }
+    })
+
     it('returns an empty string when nothing matches', () => {
         assert.equal(filterDiffText(MODIFY, new Set(['other.ts'])), '')
     })

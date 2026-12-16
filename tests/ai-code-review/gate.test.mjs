@@ -1,7 +1,15 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, hasHumanApproval, latestMarker } from '../../ai-code-review/gate.mjs'
+import { decide, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
 import { writeMarker } from '../../ai-code-review/marker.mjs'
+
+describe('importantCount', () => {
+    it('counts entries without severity as Important and skips Pre-existing', () => {
+        const open = [{ fingerprint: 'a' }, { fingerprint: 'b', severity: 'pre_existing' }, { fingerprint: 'c', severity: 'important' }]
+        assert.equal(importantCount(open), 2)
+        assert.equal(severityOf(open[1]), 'pre_existing')
+    })
+})
 
 const HEAD = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)

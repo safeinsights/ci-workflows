@@ -45,17 +45,18 @@ export function dropRepeats(findings, priorFingerprints, added) {
     return findings.filter((f) => !prior.has(fingerprint(f)) || added.get(f.file)?.has(f.line))
 }
 
-// A new Important finding that an open finding already tracks moves that finding's line, so the
-// gate counts the problem once. The open line is current (the recheck gives it), so a match must
-// also be near it: the same wording elsewhere in the file is a different bug.
+// A new blocking finding that an open finding of the same severity already tracks moves that
+// finding's line, so the gate counts the problem once. The open line is current (the recheck gives
+// it), so a match must also be near it: the same wording elsewhere in the file is a different bug.
 export function absorbOpen(findings, open) {
     const updated = open.map((o) => ({ ...o }))
     const kept = []
     for (const f of findings) {
         const match =
-            f.severity === 'important' &&
+            f.severity !== 'nit' &&
             updated.find(
                 (o) =>
+                    (o.severity ?? 'important') === f.severity &&
                     o.file === f.file &&
                     Math.abs(o.line - f.line) <= 3 &&
                     (o.fingerprint === fingerprint(f) || sameProblem(o, f)),

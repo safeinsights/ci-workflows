@@ -16,6 +16,22 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
         throw new GitHubError(res.status, `${what} failed with HTTP ${res.status}: ${(await res.text()).slice(0, 500)}`)
     }
 
+    async function json(path, what, options) {
+        const res = await request(path, options)
+        if (!res.ok) await fail(res, what)
+        return res.json()
+    }
+
+    async function pages(path, what, maxPages) {
+        const all = []
+        for (let page = 1; page <= maxPages; page++) {
+            const batch = await json(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, what)
+            all.push(...batch)
+            if (batch.length < 100) break
+        }
+        return all
+    }
+
     return {
         async diff(base, head) {
             const res = await request(`/repos/${repo}/compare/${base}...${head}`, { accept: 'application/vnd.github.diff' })
@@ -54,6 +70,28 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             if (res.status === 422) return { ok: false, message: await res.text() }
             if (!res.ok) await fail(res, 'Posting the review')
             return { ok: true }
+        },
+
+        // null when the file does not exist at that ref.
+        async fileAt(path, ref) {
+            const encoded = path.split('/').map(encodeURIComponent).join('/')
+            const res = await request(`/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, {
+                accept: 'application/vnd.github.raw+json',
+            })
+            if (res.status === 404) return null
+            if (!res.ok) await fail(res, `Reading ${path} at ${ref}`)
+            return res.text()
+        },
+
+        pullFiles: (n) => pages(`/repos/${repo}/pulls/${n}/files`, `Listing the files of PR ${n}`, 30),
+        // GitHub lists at most 250 commits of a PR.
+        pullCommits: (n) => pages(`/repos/${repo}/pulls/${n}/commits`, `Listing the commits of PR ${n}`, 3),
+
+        async isPublicMember(org, login) {
+            const res = await request(`/orgs/${org}/public_members/${encodeURIComponent(login)}`)
+            if (res.status === 204) return true
+            if (res.status === 404) return false
+            return fail(res, `Checking whether ${login} is a public member of ${org}`)
         },
     }
 }

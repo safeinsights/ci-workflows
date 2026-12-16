@@ -54,12 +54,27 @@ describe('buildReview', () => {
         const { open, review } = buildReview(input({ stillOpen: [old] }))
         const marker = readMarker(review.body)
         assert.deepEqual(open, [
-            { fingerprint: fingerprint(imp), file: 'src/a.ts', line: 5, summary: 'Crash on null', evidence: 'a.b when a is null' },
+            {
+                fingerprint: fingerprint(imp),
+                file: 'src/a.ts',
+                line: 5,
+                summary: 'Crash on null',
+                evidence: 'a.b when a is null',
+                severity: 'important',
+            },
             old,
         ])
         assert.deepEqual(marker.open, open)
         assert.deepEqual(marker.fingerprints, ['0'.repeat(16), fingerprint(imp), fingerprint(nit)])
         assert.match(review.body, /Still open from earlier rounds:\n- \*\*Important\*\* `src\/z\.ts:1`: Old bug/)
+    })
+
+    it('keeps Pre-existing findings open in the marker and tags them in the still-open list', () => {
+        const pre = { ...imp, severity: 'pre_existing', summary: 'Old crash' }
+        const oldPre = { ...old, severity: 'pre_existing' }
+        const { open, review } = buildReview(input({ findings: [pre], stillOpen: [oldPre] }))
+        assert.deepEqual(open.map((o) => o.severity), ['pre_existing', 'pre_existing'])
+        assert.match(review.body, /Still open from earlier rounds:\n- \*\*Pre-existing\*\* `src\/z\.ts:1`/)
     })
 
     it('says no issues found', () => {

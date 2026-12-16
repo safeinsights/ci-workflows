@@ -85,7 +85,8 @@ export function addedLines(files) {
 
 export function filterDiffText(text, keep) {
     return text
-        .split(/^(?=diff --git )/m)
+        // Only after \n: with the m flag, ^ also matches after \r, U+2028 and U+2029 inside a line.
+        .split(/(?<=\n)(?=diff --git )/)
         .filter((block) => block.startsWith('diff --git ') && [...parseDiff(block).keys()].some((p) => keep.has(p)))
         .join('')
 }

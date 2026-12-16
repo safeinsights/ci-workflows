@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["impact", "reach", "reasons"],
+  "properties": {
+    "impact": { "type": "string", "enum": ["low", "medium", "high"] },
+    "reach": { "type": "array", "items": { "type": "string" } },
+    "reasons": { "type": "string" }
+  }
+}

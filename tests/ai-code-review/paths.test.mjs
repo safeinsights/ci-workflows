@@ -20,6 +20,20 @@ describe('createRepoReader', () => {
     it('follows a symlink that stays in the repo', () => assert.equal(read('src/inside.md'), 'rules'))
     it('refuses a symlinked file that points outside the repo', () => assert.equal(read('src/REVIEW.md'), null))
     it('refuses a path through a symlinked directory outside the repo', () => assert.equal(read('linked-dir/secret'), null))
+    it('gives the repo path behind a symlink', () => {
+        assert.equal(read.realPath('src/inside.md'), 'REVIEW.md')
+        assert.equal(read.realPath('src/REVIEW.md'), null)
+    })
+    it('resolves a missing path to where it would be, through symlinks', () => {
+        symlinkSync('src', join(repo, 'src-link'))
+        symlinkSync('src/gone.md', join(repo, 'dangling.md'))
+        assert.equal(read.resolvePath('src/inside.md'), 'REVIEW.md')
+        assert.equal(read.resolvePath('src-link/new.md'), 'src/new.md')
+        assert.equal(read.resolvePath('dangling.md'), 'src/gone.md')
+        assert.equal(read.resolvePath('missing/dir/x.md'), 'missing/dir/x.md')
+        assert.equal(read.resolvePath('linked-dir/x'), null)
+        assert.equal(read.resolvePath('src/REVIEW.md'), null)
+    })
     it('returns null for a missing file, a directory and an unsafe path', () => {
         assert.equal(read('nope.md'), null)
         assert.equal(read('src'), null)

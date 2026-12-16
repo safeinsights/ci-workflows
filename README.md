@@ -9,7 +9,7 @@ Shared GitHub Actions workflows for SafeInsights repos. They replace the Jenkins
 | [`trivy-fs.yaml`](.github/workflows/trivy-fs.yaml) | Scans the repo for committed secrets (fails) and misconfigurations (reported) |
 | [`semgrep.yaml`](.github/workflows/semgrep.yaml) | Static analysis (SAST) with Semgrep CE: SafeInsights rules plus registry packs, annotates findings, keeps one PR comment current, fails on ERROR |
 | [`sonarqube.yaml`](.github/workflows/sonarqube.yaml) | Runs a SonarQube scan, optionally with a coverage artifact from another job |
-| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves |
+| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves; can run as an org-required check that passes low-risk PRs without a person |
 | [`jira-ready-pr.yaml`](.github/workflows/jira-ready-pr.yaml) | Sends the Jira card keys of a ready (non-draft) PR to a Jira Automation webhook, which moves the cards to Code Review |
 
 One composite action is meant for callers too:
@@ -76,6 +76,18 @@ v4.0.0 moves the Harbor and cosign secrets out of pull requests' reach:
   looks for secrets in layers, and `trivy-fs.yaml` also scans dependency manifests and lockfiles,
   failing on fixable CRITICAL vulnerabilities (`fail-on-severity`). A repo that passed on v3 can
   gain findings; `trivyignores` accepts specific ones.
+
+### Migrating from v5 to v6
+
+v6.0.0 changes `ai-code-review.yaml`:
+
+- The review keeps Pre-existing findings open and rechecks them in each round. In observe mode they
+  do not fail the check.
+- New input `judge` (default `false`): three judges rate the risk, and the review says what enforce
+  mode would do.
+- A repo can add `.github/ai-review.json` and `.github/ai-review-risk.md`. Both are read from the
+  PR's base commit.
+- The workflow can be an org-required workflow (enforce mode). See "Enforce mode" below.
 
 ### Migrating from v4 to v5
 
@@ -295,8 +307,9 @@ signing only happen on a caller's `main`, so the first such run is the real test
 those steps. Locally: `actionlint` from the repo root.
 
 `ai-code-review-unit` runs the `node:test` tests of `ai-code-review/` (`node --test tests/ai-code-review/*.test.mjs`
-locally). `ai-code-review-self-test.yaml` reviews each PR of this repo at `depth: quick`, with the
-same triggers as a caller, so an approval can pass it.
+locally). `ai-code-review.yaml` also runs on each PR of this repo in enforce mode, at `depth: quick`
+(`.github/ai-review.json`). Most PRs here change `.github/**`, so that check fails until a person
+approves the head commit and re-runs it. The check is not required in this repo.
 
 ## `ai-code-review.yaml`
 
@@ -349,7 +362,7 @@ Not reviewed, by design:
 - **PRs from forks.** GitHub issues no OIDC token to a run started from a fork, so the job skips them
   (`if:`) rather than failing at the credentials step. On public repos, external contributors' PRs get
   no bot review; push the branch into the repo to get one.
-- **Draft PRs**, until marked ready for review.
+- **Draft PRs**, until marked ready for review. (Enforce mode reviews drafts; see below.)
 - **PRs opened by bots** such as Dependabot: version bumps that a human gates anyway.
 
 Only PRs from branches in the same repository run, so the author already has write access. The
@@ -403,6 +416,51 @@ jobs:
 
 To block merges, make `review / review` a required status check in the branch protection of the
 default branch.
+
+### Enforce mode
+
+When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
+commit, so a PR cannot change it. The check then passes without a person only when all of these
+are true: the PR targets the default branch; the author and every commit are public members of
+`safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines; every
+finder run completed and no Important or Pre-existing finding is open; and three judges rate the
+risk `low`. In all other cases the check fails until a person with write access approves the head
+commit and re-runs it. Forks and bots always need a person. Drafts get the full review, because a
+ruleset starts no run when a draft is marked ready; each push to a draft costs a review. A
+dismissed approval does not change a check that passed on it: re-run the check after you dismiss
+one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
+`workflow_call` input and a caller's `workflow_ref`. Design:
+[`docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md`](docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md).
+
+`.github/ai-review.json` (optional, read from the base commit; a file that does not parse fails the
+check):
+
+```json
+{ "depth": "standard", "protectedPaths": ["src/database/migrations/**"], "maxChangedLines": 400 }
+```
+
+A repo can replace the default risk guide with `.github/ai-review-risk.md`, also read from the base
+commit.
+
+Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
+`**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`, `**/yarn.lock`,
+`**/bun.lock`, `**/bun.lockb`, `**/.yarnrc*`, `**/.pnpmfile.*`, `pnpm-workspace.yaml`, `**/.npmrc`,
+`.gitmodules`, `**/.nvmrc`, `**/.tool-versions`, `.codex/**`, `**/requirements*.txt`,
+`**/requirements*.in`, `**/pyproject.toml`, `**/uv.lock`, `**/poetry.lock`, `**/Pipfile`,
+`**/Pipfile.lock`, `**/Dockerfile*`, `**/docker-compose*.y*ml`, `**/compose*.y*ml`, `**/*.tf`.
+
+To turn it on for a repo, in one change window:
+
+1. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
+   default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
+   release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.
+2. Set required approvals on the default branch to 0.
+3. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
+4. List in `CODEOWNERS` only the paths that must always have a person.
+
+Members whose PRs should pass without a person make their `safeinsights` membership public. GitHub
+links a commit to an account by its email and does not verify it, so the commit check trusts
+people with write access.
 
 ## `jira-ready-pr.yaml`
 

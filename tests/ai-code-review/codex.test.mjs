@@ -22,9 +22,10 @@ describe('codexEnv', () => {
 })
 
 describe('codexArgs', () => {
-    it('runs codex read-only without new privileges', () => {
+    it('runs codex read-only without new privileges and without project instruction files', () => {
         assert.deepEqual(codexArgs({ model: 'm', cwd: '/w', schemaPath: '/s.json', outputPath: '/o.json' }), [
             '--no-new-privs', '--', 'codex', 'exec', '--ephemeral', '--sandbox', 'read-only', '--model', 'm',
+            '-c', 'project_doc_max_bytes=0',
             '--cd', '/w', '--output-schema', '/s.json', '--output-last-message', '/o.json', '-',
         ])
     })
