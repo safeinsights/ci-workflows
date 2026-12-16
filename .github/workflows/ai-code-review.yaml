@@ -12,7 +12,7 @@ on:
   workflow_call:
     inputs:
       depth:
-        description: quick (1 finder on GPT-6.1 Terra, 1 verifier), standard (2 finders, 3 verifiers, majority) or deep (4 finders, 3 verifiers, majority). Verifiers use GPT-6.1 Sol. .github/ai-review.json overrides it.
+        description: quick (1 finder on GPT-6.1 Terra, 1 verifier), standard (2 finders, 3 verifiers, majority) or deep (4 finders, 3 verifiers, majority). Verifiers use GPT-6.2 Sol. .github/ai-review.json overrides it.
         type: string
         default: standard
       judge:
@@ -188,7 +188,7 @@ jobs:
       - name: Install Codex CLI
         if: steps.approval.outputs.approved != 'true' && steps.eligible.outputs.skip != 'true' && github.event_name == 'pull_request'
         env:
-          CODEX_VERSION: 0.167.2
+          CODEX_VERSION: 0.178.0
         run: npm install -g "@openai/codex@$CODEX_VERSION"
 
       # The Codex sandbox (bubblewrap) needs unprivileged user namespaces, which AppArmor blocks by

@@ -2,7 +2,7 @@ import { fill } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
 
 export const JUDGES = 3
-export const JUDGE_MODEL = 'openai.gpt-6.1-sol'
+export const JUDGE_MODEL = 'openai.gpt-6.2-sol'
 export const LEVELS = ['low', 'medium', 'high']
 
 const isLevel = (v) => LEVELS.includes(v)

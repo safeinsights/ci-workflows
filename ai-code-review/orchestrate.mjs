@@ -12,7 +12,7 @@ import { withRetry } from './retry.mjs'
 import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
 import { loadSettings } from './settings.mjs'
 
-const SOL = 'openai.gpt-6.1-sol'
+const SOL = 'openai.gpt-6.2-sol'
 const TERRA = 'openai.gpt-6.1-terra'
 
 export const DEPTHS = {
