@@ -477,6 +477,20 @@ describe('runReview in enforce mode', () => {
             assert.equal(s.posted[0].event, 'APPROVE')
         })
 
+        it('needs a person with a repo risk guide and no setting', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, guideText: 'REPO GUIDE' })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is medium\./)
+        })
+
+        it('passes with a repo risk guide when the repo sets medium', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, guideText: 'REPO GUIDE', settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.equal(s.posted[0].event, 'APPROVE')
+        })
+
         it('needs a person when the repo sets low', async () => {
             const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: '{"maxAutoPassImpact":"low"}' })
             const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))

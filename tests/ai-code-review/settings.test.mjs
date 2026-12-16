@@ -6,7 +6,7 @@ const DEFAULTS = {
     depth: 'standard',
     protectedPaths: [],
     maxChangedLines: 400,
-    maxAutoPassImpact: 'medium',
+    maxAutoPassImpact: null,
     maxChangedLinesMedium: 200,
     testPaths: DEFAULT_TEST_PATHS,
 }

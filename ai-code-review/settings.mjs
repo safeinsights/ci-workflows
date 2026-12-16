@@ -15,7 +15,8 @@ export function parseSettings(text, fallbackDepth) {
         depth: fallbackDepth || 'standard',
         protectedPaths: [],
         maxChangedLines: 400,
-        maxAutoPassImpact: 'medium',
+        // Unset: the gate allows medium with the default risk guide and only low with a repo's own guide.
+        maxAutoPassImpact: null,
         maxChangedLinesMedium: 200,
         testPaths: DEFAULT_TEST_PATHS,
     }
@@ -36,7 +37,7 @@ export function parseSettings(text, fallbackDepth) {
     const maxChangedLines = raw.maxChangedLines ?? defaults.maxChangedLines
     if (!isCount(maxChangedLines)) throw new Error(`${SETTINGS_PATH}: maxChangedLines must be a whole number, 0 or more.`)
     const maxAutoPassImpact = raw.maxAutoPassImpact ?? defaults.maxAutoPassImpact
-    if (!AUTO_PASS_IMPACTS.includes(maxAutoPassImpact)) throw new Error(`${SETTINGS_PATH}: maxAutoPassImpact must be low or medium.`)
+    if (maxAutoPassImpact !== null && !AUTO_PASS_IMPACTS.includes(maxAutoPassImpact)) throw new Error(`${SETTINGS_PATH}: maxAutoPassImpact must be low or medium.`)
     const maxChangedLinesMedium = raw.maxChangedLinesMedium ?? defaults.maxChangedLinesMedium
     if (!isCount(maxChangedLinesMedium)) {
         throw new Error(`${SETTINGS_PATH}: maxChangedLinesMedium must be a whole number, 0 or more.`)

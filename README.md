@@ -440,8 +440,9 @@ check):
 { "depth": "standard", "protectedPaths": ["src/database/migrations/**"], "maxChangedLines": 400 }
 ```
 
-By default (`"maxAutoPassImpact": "medium"`) a PR at medium risk passes when no judge votes `high`
-and the PR also obeys these rules. A repo that sets `"low"` lets only low risk pass.
+With the default risk guide, `maxAutoPassImpact` is `"medium"` by default: a PR at medium risk
+passes when no judge votes `high` and the PR also obeys these rules. A repo that sets `"low"` lets
+only low risk pass.
 
 - It changes at most `maxChangedLinesMedium` lines (default 200).
 - It adds lines to at least one file that matches `testPaths`. The default is `**/*.test.*`,
@@ -452,8 +453,9 @@ and the PR also obeys these rules. A repo that sets `"low"` lets only low risk p
 ```
 
 A repo can replace the default risk guide with `.github/ai-review-risk.md`, also read from the base
-commit. Unless the repo sets `"maxAutoPassImpact": "low"`, its guide must rate as `high` all changes
-that a revert does not repair.
+commit. With its own guide, `maxAutoPassImpact` is `"low"` by default, because an older guide can
+rate as `medium` a change that a revert does not repair. A repo that sets `"medium"` must make sure
+that its guide rates all such changes as `high`.
 
 Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
 `**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`, `**/yarn.lock`,

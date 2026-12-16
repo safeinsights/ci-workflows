@@ -167,6 +167,10 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
     return runJudges(ctx, values, guide)
 }
 
+// A repo's own risk guide can predate medium auto-pass and rate as medium a change that a revert
+// does not repair. With that guide, medium passes only when the repo sets it.
+const defaultAutoPassImpact = (guide) => (guide === 'default' ? 'medium' : 'low')
+
 async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement }) {
     // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
     // the reviewed head, no push came before either read.
@@ -193,7 +197,7 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
         openPreExisting: open.length - openImportant,
         ruleChanges,
         impact: judgement.impact,
-        maxAutoPassImpact: settings.maxAutoPassImpact,
+        maxAutoPassImpact: settings.maxAutoPassImpact ?? defaultAutoPassImpact(judgement.guide),
         maxChangedLinesMedium: settings.maxChangedLinesMedium,
         testPaths: settings.testPaths,
     })
