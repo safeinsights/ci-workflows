@@ -2,7 +2,7 @@
 import { autoPass, verdictLine } from './autopass.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { botApprovals, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem, ORG } from './membership.mjs'
@@ -181,9 +181,12 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
         commits,
         isMember: (login) => ctx.github.isPublicMember(ORG, login),
     })
+    // Read now, not from the event: a person can add the label while the review runs.
+    const labels = (await ctx.github.pullLabels(pr.number)).map((l) => l.name)
     const openImportant = importantCount(open)
     return autoPass({
         pull: pr,
+        labels,
         membership,
         files,
         protectedPaths: settings.protectedPaths,
@@ -193,12 +196,39 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
         openPreExisting: open.length - openImportant,
         ruleChanges,
         impact: judgement.impact,
+        maxAutoPassImpact: settings.maxAutoPassImpact,
+        maxChangedLinesMedium: settings.maxChangedLinesMedium,
+        testPaths: settings.testPaths,
     })
+}
+
+export const MEDIUM_PASS_LABEL = 'ai-pass-medium'
+
+// The label lets people find and sample the medium-impact PRs that merged without a person. It is not
+// part of the gate, so a failure to add it is logged and does not fail the check.
+async function labelMediumPass(ctx, pr) {
+    try {
+        await ctx.github.addLabel(pr.number, MEDIUM_PASS_LABEL)
+    } catch (err) {
+        ctx.log(`::warning::Could not add the label ${MEDIUM_PASS_LABEL} (${err.message}).`)
+    }
+}
+
+// An earlier round, or another workflow, may have approved as the bot. When the gate fails, that
+// approval must go. A dismissal that fails throws, so the check fails and does not leave it in place.
+async function dismissBotApprovals(ctx, pr, reviews, reason) {
+    for (const r of botApprovals(reviews)) {
+        try {
+            await ctx.github.dismissReview(pr.number, r.id, `The AI review no longer passes this PR. ${reason}`)
+        } catch (err) {
+            throw new Error(`Could not dismiss the bot approval ${r.id} (${err.message}). A person must dismiss it.`)
+        }
+    }
 }
 
 function enforceResult(approved, gate, body) {
     if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
-    if (gate.ok) return { pass: true, reasons: ['Passes without a person: low risk, no blocking findings.'], body }
+    if (gate.ok) return { pass: true, reasons: [`Passes without a person: ${gate.impact} impact, no blocking findings.`], body }
     const reason = `${verdictLine(gate, 'enforce')} A person must approve the head commit, then re-run this check.`
     return { pass: false, reasons: [reason], body }
 }
@@ -310,10 +340,15 @@ export async function runReview(ctx) {
             ? await verdictRound(ctx, pr, settings, { fullText, rules, findersFailed, open, ruleChanges })
             : { judgement: null, gate: null }
     const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
-    const { review } = buildReview({ ...reviewInput, risk })
+    // Only the pinned ruleset run approves: a repo's own caller runs code that the PR can change.
+    const approve = enforce && gate.ok
+    const { review } = buildReview({ ...reviewInput, risk, approve })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
-    const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
+    const reviewsNow = await ctx.github.listReviews(pr.number)
+    const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
+    if (enforce && !gate.ok) await dismissBotApprovals(ctx, pr, reviewsNow, verdictLine(gate, 'enforce'))
+    if (enforce && !approvedNow && gate.ok && gate.impact === 'medium') await labelMediumPass(ctx, pr)
     if (enforce) return enforceResult(approvedNow, gate, review.body)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

@@ -29,11 +29,17 @@ function setup({
     settingsText = null,
     prFiles = [{ filename: 'src/a.ts', additions: 1, deletions: 0 }],
     members = ['ann'],
+    prLabels = [],
     prCommits = [{ sha: HEAD, author: { login: 'ann' }, committer: { login: 'ann' } }],
 } = {}) {
     const posted = []
     const prompts = []
+    const labels = []
+    const dismissed = []
     const github = {
+        addLabel: async (pr, label) => labels.push([pr, label]),
+        dismissReview: async (pr, id, message) => dismissed.push([pr, id, message]),
+        pullLabels: async () => prLabels.map((name) => ({ name })),
         fileAt: async (path) => {
             const text = path === '.github/ai-review.json' ? settingsText : guideText
             if (text instanceof Error) throw text
@@ -87,7 +93,7 @@ function setup({
         schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
-    return { ctx, posted, prompts }
+    return { ctx, posted, prompts, labels, dismissed }
 }
 
 const countOf = (prompts, schemaPath) => prompts.filter((p) => p.schemaPath === schemaPath).length
@@ -436,6 +442,105 @@ describe('runReview in enforce mode', () => {
         assert.equal(countOf(s.prompts, 'judge.json'), 3)
         assert.equal(result.pass, true)
         assert.match(s.posted[0].body, /Passes without a person\./)
+        assert.equal(s.posted[0].event, 'APPROVE')
+        assert.deepEqual(s.labels, [])
+        assert.deepEqual(s.dismissed, [])
+    })
+
+    const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: OLD, body: '' }
+
+    it('comments, does not approve, and dismisses earlier bot approvals when the gate fails', async () => {
+        const s = setup({ ...clean, members: [], reviews: [botApproval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, false)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.equal(s.dismissed.length, 1)
+        assert.equal(s.dismissed[0][1], 99)
+        assert.match(s.dismissed[0][2], /^The AI review no longer passes this PR\. Needs a person: rule 2\./)
+    })
+
+    it('fails the check when a bot approval cannot be dismissed', async () => {
+        const s = setup({ ...clean, members: [], reviews: [botApproval] })
+        const ctx = s.ctx('pull_request', 'synchronize', enforce)
+        ctx.github = { ...ctx.github, dismissReview: async () => Promise.reject(new Error('HTTP 403')) }
+        await assert.rejects(runReview(ctx), /Could not dismiss the bot approval 99 \(HTTP 403\)\. A person must dismiss it\./)
+    })
+
+    it('reviews and judges a PR with the label human-review, but does not pass it', async () => {
+        const s = setup({ ...clean, prLabels: ['bug', 'human-review'] })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.equal(countOf(s.prompts, 'judge.json'), 3)
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 0\. The PR has the label human-review\..*re-run this check/)
+        assert.equal(s.posted.length, 1)
+    })
+
+    it('passes a labelled PR once a person approves the head', async () => {
+        const s = setup({ ...clean, prLabels: ['human-review'], reviews: [approval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, true)
+    })
+
+    describe('with medium impact', () => {
+        const mediumJudge = () => ({ impact: 'medium', reach: ['shared code'], reasons: 'shared' })
+        const withTest = [
+            { filename: 'src/a.ts', additions: 1, deletions: 0 },
+            { filename: 'src/a.test.ts', additions: 5, deletions: 0 },
+        ]
+        const optIn = '{"maxAutoPassImpact":"medium"}'
+        const mediumPr = (ctx) => ({ ...ctx, event: { ...ctx.event, pull_request: { ...ctx.event.pull_request, changed_files: 2 } } })
+
+        it('passes by default, with no settings file', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.equal(s.posted[0].event, 'APPROVE')
+        })
+
+        it('needs a person when the repo sets low', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: '{"maxAutoPassImpact":"low"}' })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is medium\./)
+        })
+
+        it('passes and adds the label when the repo opts in and the PR adds tests', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.match(result.reasons[0], /medium impact/)
+            assert.match(s.posted[0].body, /Passes without a person at medium impact\./)
+            assert.deepEqual(s.labels, [[7, 'ai-pass-medium']])
+        })
+
+        it('still passes when the label cannot be added', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: optIn })
+            const ctx = mediumPr(s.ctx('pull_request', 'opened', enforce))
+            const logs = []
+            ctx.log = (line) => logs.push(line)
+            ctx.github = { ...ctx.github, addLabel: async () => Promise.reject(new Error('HTTP 403')) }
+            const result = await runReview(ctx)
+            assert.equal(result.pass, true)
+            assert.ok(logs.some((l) => /Could not add the label ai-pass-medium \(HTTP 403\)/.test(l)))
+        })
+
+        it('needs a person when the PR adds no tests', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, settingsText: optIn })
+            const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 9\. The judged impact is medium and the PR adds no test lines\./)
+            assert.deepEqual(s.labels, [])
+        })
+
+        it('needs a person when one judge votes high', async () => {
+            let n = 0
+            const judge = () => (++n === 2 ? { impact: 'high', reach: ['data'], reasons: 'data' } : mediumJudge())
+            const s = setup({ ...clean, judge, prFiles: withTest, settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is high\./)
+        })
     })
 
     it('fails a low-risk PR that changes a protected path, and says a person must approve', async () => {
@@ -519,6 +624,17 @@ describe('runReview in enforce mode', () => {
 })
 
 describe('runReview in observe mode with the judge', () => {
+    it('never approves and never dismisses, even when the gate would pass', async () => {
+        const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: OLD, body: '' }
+        const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }) })
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.match(s.posted[0].body, /Would pass without a person\./)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        const failing = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [], reviews: [botApproval] })
+        await runReview(failing.ctx('pull_request', 'synchronize', { judging: true }))
+        assert.deepEqual(failing.dismissed, [])
+    })
+
     it('reports what enforce mode would do and keeps the v5 result', async () => {
         const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [] })
         const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))

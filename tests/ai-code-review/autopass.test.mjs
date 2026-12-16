@@ -17,7 +17,11 @@ const facts = {
 const ruleOf = (overrides) => autoPass({ ...facts, ...overrides }).rule
 
 describe('autoPass', () => {
-    it('passes when every rule passes', () => assert.deepEqual(autoPass(facts), { ok: true }))
+    it('passes when every rule passes', () => assert.deepEqual(autoPass(facts), { ok: true, impact: 'low' }))
+    it('rule 0: refuses a PR with the label human-review', () => {
+        assert.equal(ruleOf({ labels: ['human-review'] }), 0)
+        assert.deepEqual(autoPass({ ...facts, labels: ['bug'] }), { ok: true, impact: 'low' })
+    })
     it('rule 1: refuses a PR that does not target the default branch', () => {
         assert.equal(ruleOf({ pull: { ...pull, base: { ref: 'dev', repo: { default_branch: 'main' } } } }), 1)
     })
@@ -43,8 +47,44 @@ describe('autoPass', () => {
     it('rule 7: refuses a review in which a finder run failed', () => {
         assert.equal(ruleOf({ findersFailed: 1 }), 7)
     })
-    it('rule 8: refuses any impact but low', () => {
+    it('rule 8: refuses any impact but low by default', () => {
         for (const impact of ['medium', 'high', 'unknown']) assert.equal(ruleOf({ impact }), 8)
+    })
+    it('passes a low impact with the impact in the result', () => {
+        assert.deepEqual(autoPass({ ...facts, maxAutoPassImpact: 'medium' }), { ok: true, impact: 'low' })
+    })
+
+    describe('when the repo lets medium impact pass', () => {
+        const medium = {
+            ...facts,
+            pull: { ...pull, changed_files: 2 },
+            files: [
+                { filename: 'src/a.ts', additions: 3, deletions: 1 },
+                { filename: 'src/a.test.ts', additions: 10, deletions: 0 },
+            ],
+            impact: 'medium',
+            maxAutoPassImpact: 'medium',
+            maxChangedLinesMedium: 200,
+            testPaths: ['**/*.test.*'],
+        }
+        const mediumRuleOf = (overrides) => autoPass({ ...medium, ...overrides }).rule
+
+        it('passes a medium PR that adds tests', () => assert.deepEqual(autoPass(medium), { ok: true, impact: 'medium' }))
+        it('rule 8: still refuses high and unknown', () => {
+            for (const impact of ['high', 'unknown']) assert.equal(mediumRuleOf({ impact }), 8)
+        })
+        it('rule 9: refuses a medium PR over the medium size limit', () => {
+            assert.equal(mediumRuleOf({ maxChangedLinesMedium: 10 }), 9)
+        })
+        it('rule 9: refuses a medium PR that adds no test lines', () => {
+            const onlySource = [{ filename: 'src/a.ts', additions: 3, deletions: 1 }]
+            assert.equal(mediumRuleOf({ pull, files: onlySource }), 9)
+            const deletedTest = [onlySource[0], { filename: 'src/a.test.ts', additions: 0, deletions: 4 }]
+            assert.equal(mediumRuleOf({ files: deletedTest }), 9)
+        })
+        it('does not apply the medium checks to a low PR', () => {
+            assert.deepEqual(autoPass({ ...medium, impact: 'low', maxChangedLinesMedium: 0, testPaths: ['nothing'] }), { ok: true, impact: 'low' })
+        })
     })
 })
 
@@ -52,6 +92,8 @@ describe('verdictLine', () => {
     it('says what the check does in each mode', () => {
         assert.equal(verdictLine({ ok: true }, 'enforce'), 'Passes without a person.')
         assert.equal(verdictLine({ ok: true }, 'observe'), 'Would pass without a person.')
+        assert.equal(verdictLine({ ok: true, impact: 'medium' }, 'enforce'), 'Passes without a person at medium impact.')
+        assert.equal(verdictLine({ ok: true, impact: 'medium' }, 'observe'), 'Would pass without a person at medium impact.')
         assert.equal(
             verdictLine({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'observe'),
             'Needs a person: rule 8. The judged impact is high.',

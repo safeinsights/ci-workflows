@@ -83,6 +83,33 @@ describe('createGitHub', () => {
         await assert.rejects(gh.createReview(7, { body: 'b' }), GitHubError)
     })
 
+    it('adds a label to a PR, and throws when that fails', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: [] }, { status: 403, body: 'forbidden' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        await gh.addLabel(7, 'ai-pass-medium')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/issues/7/labels')
+        assert.equal(calls[0].init.method, 'POST')
+        assert.deepEqual(JSON.parse(calls[0].init.body), { labels: ['ai-pass-medium'] })
+        await assert.rejects(gh.addLabel(7, 'ai-pass-medium'), GitHubError)
+    })
+
+    it('dismisses a review, and throws when that fails', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: {} }, { status: 422, body: 'no' }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        await gh.dismissReview(7, 42, 'why')
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls/7/reviews/42/dismissals')
+        assert.equal(calls[0].init.method, 'PUT')
+        assert.deepEqual(JSON.parse(calls[0].init.body), { message: 'why', event: 'DISMISS' })
+        await assert.rejects(gh.dismissReview(7, 42, 'why'), GitHubError)
+    })
+
+    it('reads the labels of a PR', async () => {
+        const { calls, fetchImpl } = fakeFetch([{ body: [{ name: 'human-review' }] }])
+        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
+        assert.deepEqual(await gh.pullLabels(7), [{ name: 'human-review' }])
+        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/issues/7/labels?per_page=100&page=1')
+    })
+
     it('reads the files and the commits of a PR page by page', async () => {
         const files = Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}` }))
         const { calls, fetchImpl } = fakeFetch([{ body: files }, { body: [{ filename: 'last' }] }, { body: [{ sha: 'c1' }] }])

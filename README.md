@@ -420,12 +420,19 @@ default branch.
 ### Enforce mode
 
 When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
-commit, so a PR cannot change it. The check then passes without a person only when all of these
-are true: the PR targets the default branch; the author and every commit are public members of
-`safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines; every
-finder run completed and no Important or Pre-existing finding is open; and three judges rate the
-risk `low`. In all other cases the check fails until a person with write access approves the head
-commit and re-runs it. Forks and bots always need a person. Drafts get the full review, because a
+commit, so a PR cannot change it. The check then passes and approves the PR (an `APPROVE` review by
+github-actions[bot]) only when all of these are true: the PR does not have the label
+`human-review`; the PR targets the default branch; the author and every commit are public members
+of `safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines;
+every finder run completed and no Important or Pre-existing finding is open; and no judge rates
+the risk `high` (see `maxAutoPassImpact` below). In all other cases the review is a comment, the
+check dismisses the bot's earlier approvals of the PR, and the check fails until a person with
+write access approves the head commit and re-runs it. Observe mode never approves and never
+dismisses. Forks and bots always need a person.
+
+When a person adds the label `human-review`, `human-review-label.yaml` dismisses the bot's
+approvals at once, with no AI. Later AI reviews of the PR do not approve it while the label is
+there. Drafts get the full review, because a
 ruleset starts no run when a draft is marked ready; each push to a draft costs a review. A
 dismissed approval does not change a check that passed on it: re-run the check after you dismiss
 one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
@@ -439,8 +446,23 @@ check):
 { "depth": "standard", "protectedPaths": ["src/database/migrations/**"], "maxChangedLines": 400 }
 ```
 
+By default (`"maxAutoPassImpact": "medium"`) a PR at medium risk passes when no judge votes `high`
+and the PR also obeys these rules. A repo that sets `"low"` lets only low risk pass.
+
+- It changes at most `maxChangedLinesMedium` lines (default 200).
+- It adds lines to at least one file that matches `testPaths`. The default is `**/*.test.*`,
+  `**/*.spec.*`, `**/*_test.*`, `**/test_*.py`, `**/tests/**`, `**/test/**` and `**/__tests__/**`.
+
+The check adds the label `ai-pass-medium` to a PR that passes at medium risk, so that people can
+find and sample these PRs after merge.
+
+```json
+{ "maxAutoPassImpact": "low", "maxChangedLinesMedium": 200, "testPaths": ["src/**/*.test.ts"] }
+```
+
 A repo can replace the default risk guide with `.github/ai-review-risk.md`, also read from the base
-commit.
+commit. Unless the repo sets `"maxAutoPassImpact": "low"`, its guide must rate as `high` all changes
+that a revert does not repair.
 
 Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGENTS.md`,
 `**/AGENTS.override.md`, `**/REVIEW.md`, `**/package.json`, `**/pnpm-lock.yaml`, `**/package-lock.json`, `**/yarn.lock`,
@@ -451,12 +473,17 @@ Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGE
 
 To turn it on for a repo, in one change window:
 
-1. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
-   default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
-   release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.
-2. Set required approvals on the default branch to 0.
-3. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
-4. List in `CODEOWNERS` only the paths that must always have a person.
+1. Turn on the org setting "Allow GitHub Actions to create and approve pull requests". Any workflow
+   in a PR branch can then approve as github-actions[bot] too; the required check in step 2 still
+   fails such a PR unless the gate passes or a person approves.
+2. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
+   default branch, with workflows `.github/workflows/ai-code-review.yaml` and
+   `.github/workflows/human-review-label.yaml` from this repo, pinned to a release commit SHA. On
+   the first PR, confirm that the run logs `MODE=enforce`.
+3. Set required approvals on the default branch to 1, and turn on "Dismiss stale pull request
+   approvals when new commits are pushed".
+4. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
+5. List in `CODEOWNERS` only the paths that must always have a person.
 
 Members whose PRs should pass without a person make their `safeinsights` membership public. GitHub
 links a commit to an account by its email and does not verify it, so the commit check trusts
