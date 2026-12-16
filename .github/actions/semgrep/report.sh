@@ -32,6 +32,15 @@ gating=$(jq --arg fail_on "$fail_on" '[.[] | select(.severity as $s | $fail_on |
 jq -r '.[] | select(.severity != "INFO")
     | "::\(if .severity == "ERROR" then "error" else "warning" end) file=\(.path),line=\(.line),title=\(.rule)::\(.message | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' <<<"$findings"
 
+# The scan writes its errors only to the JSON, so the job log gets them here. Each is one line: the
+# message's first line names the file and line; the rest repeats the source.
+errors=$(jq '.errors | length' "$results")
+if [ "$errors" -gt 0 ]; then
+    echo "::group::Semgrep errors ($errors)"
+    jq -r '.errors[] | "\(.level // "error") \(.type | if type == "array" then .[0] else . end): \(.message | split("\n") | first | .[:300])"' "$results"
+    echo '::endgroup::'
+fi
+
 {
     echo '<!-- semgrep-report -->'
     if [ "$total" -eq 0 ]; then
@@ -50,10 +59,9 @@ jq -r '.[] | select(.severity != "INFO")
             echo "Showing the first $max_rows of $total. The job log has the full list."
         fi
     fi
-    errors=$(jq '.errors | length' "$results")
     if [ "$errors" -gt 0 ]; then
         echo
-        echo "Semgrep reported $errors non-fatal errors (e.g. files it could not parse); see the job log."
+        echo "Semgrep reported $errors non-fatal errors (e.g. files it could not parse); the Report step of the job log lists them."
     fi
 } >"$report"
 
