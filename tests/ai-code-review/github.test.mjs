@@ -83,16 +83,6 @@ describe('createGitHub', () => {
         await assert.rejects(gh.createReview(7, { body: 'b' }), GitHubError)
     })
 
-    it('adds a label to a PR, and throws when that fails', async () => {
-        const { calls, fetchImpl } = fakeFetch([{ body: [] }, { status: 403, body: 'forbidden' }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        await gh.addLabel(7, 'ai-pass-medium')
-        assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/issues/7/labels')
-        assert.equal(calls[0].init.method, 'POST')
-        assert.deepEqual(JSON.parse(calls[0].init.body), { labels: ['ai-pass-medium'] })
-        await assert.rejects(gh.addLabel(7, 'ai-pass-medium'), GitHubError)
-    })
-
     it('dismisses a review, and throws when that fails', async () => {
         const { calls, fetchImpl } = fakeFetch([{ body: {} }, { status: 422, body: 'no' }])
         const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })

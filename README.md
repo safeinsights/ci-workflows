@@ -447,9 +447,6 @@ and the PR also obeys these rules. A repo that sets `"low"` lets only low risk p
 - It adds lines to at least one file that matches `testPaths`. The default is `**/*.test.*`,
   `**/*.spec.*`, `**/*_test.*`, `**/test_*.py`, `**/tests/**`, `**/test/**` and `**/__tests__/**`.
 
-The check adds the label `ai-pass-medium` to a PR that passes at medium risk, so that people can
-find and sample these PRs after merge.
-
 ```json
 { "maxAutoPassImpact": "low", "maxChangedLinesMedium": 200, "testPaths": ["src/**/*.test.ts"] }
 ```

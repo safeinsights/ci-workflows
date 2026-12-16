@@ -79,11 +79,6 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             })
         },
 
-        // GitHub makes the label if the repo does not have it.
-        async addLabel(pr, label) {
-            await json(`/repos/${repo}/issues/${pr}/labels`, `Adding the label ${label} to PR ${pr}`, { method: 'POST', body: { labels: [label] } })
-        },
-
         // null when the file does not exist at that ref.
         async fileAt(path, ref) {
             const encoded = path.split('/').map(encodeURIComponent).join('/')

@@ -33,10 +33,8 @@ function setup({
 } = {}) {
     const posted = []
     const prompts = []
-    const labels = []
     const dismissed = []
     const github = {
-        addLabel: async (pr, label) => labels.push([pr, label]),
         dismissReview: async (pr, id, message) => dismissed.push([pr, id, message]),
         fileAt: async (path) => {
             const text = path === '.github/ai-review.json' ? settingsText : guideText
@@ -91,7 +89,7 @@ function setup({
         schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
-    return { ctx, posted, prompts, labels, dismissed }
+    return { ctx, posted, prompts, dismissed }
 }
 
 const countOf = (prompts, schemaPath) => prompts.filter((p) => p.schemaPath === schemaPath).length
@@ -441,7 +439,6 @@ describe('runReview in enforce mode', () => {
         assert.equal(result.pass, true)
         assert.match(s.posted[0].body, /Passes without a person\./)
         assert.equal(s.posted[0].event, 'APPROVE')
-        assert.deepEqual(s.labels, [])
         assert.deepEqual(s.dismissed, [])
     })
 
@@ -487,24 +484,12 @@ describe('runReview in enforce mode', () => {
             assert.match(result.reasons[0], /rule 8\. The judged impact is medium\./)
         })
 
-        it('passes and adds the label when the repo opts in and the PR adds tests', async () => {
+        it('passes when the repo sets medium and the PR adds tests', async () => {
             const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: optIn })
             const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
             assert.equal(result.pass, true)
             assert.match(result.reasons[0], /medium impact/)
             assert.match(s.posted[0].body, /Passes without a person at medium impact\./)
-            assert.deepEqual(s.labels, [[7, 'ai-pass-medium']])
-        })
-
-        it('still passes when the label cannot be added', async () => {
-            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: optIn })
-            const ctx = mediumPr(s.ctx('pull_request', 'opened', enforce))
-            const logs = []
-            ctx.log = (line) => logs.push(line)
-            ctx.github = { ...ctx.github, addLabel: async () => Promise.reject(new Error('HTTP 403')) }
-            const result = await runReview(ctx)
-            assert.equal(result.pass, true)
-            assert.ok(logs.some((l) => /Could not add the label ai-pass-medium \(HTTP 403\)/.test(l)))
         })
 
         it('needs a person when the PR adds no tests', async () => {
@@ -512,7 +497,6 @@ describe('runReview in enforce mode', () => {
             const result = await runReview(s.ctx('pull_request', 'opened', enforce))
             assert.equal(result.pass, false)
             assert.match(result.reasons[0], /rule 9\. The judged impact is medium and the PR adds no test lines\./)
-            assert.deepEqual(s.labels, [])
         })
 
         it('needs a person when one judge votes high', async () => {

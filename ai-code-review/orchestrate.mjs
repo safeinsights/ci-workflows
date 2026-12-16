@@ -199,18 +199,6 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
     })
 }
 
-export const MEDIUM_PASS_LABEL = 'ai-pass-medium'
-
-// The label lets people find and sample the medium-impact PRs that merged without a person. It is not
-// part of the gate, so a failure to add it is logged and does not fail the check.
-async function labelMediumPass(ctx, pr) {
-    try {
-        await ctx.github.addLabel(pr.number, MEDIUM_PASS_LABEL)
-    } catch (err) {
-        ctx.log(`::warning::Could not add the label ${MEDIUM_PASS_LABEL} (${err.message}).`)
-    }
-}
-
 // An earlier round, or another workflow, may have approved as the bot. When the gate fails, that
 // approval must go. A dismissal that fails throws, so the check fails and does not leave it in place.
 async function dismissBotApprovals(ctx, pr, reviews, reason) {
@@ -345,7 +333,6 @@ export async function runReview(ctx) {
     const reviewsNow = await ctx.github.listReviews(pr.number)
     const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
     if (enforce && !gate.ok) await dismissBotApprovals(ctx, pr, reviewsNow, verdictLine(gate, 'enforce'))
-    if (enforce && !approvedNow && gate.ok && gate.impact === 'medium') await labelMediumPass(ctx, pr)
     if (enforce) return enforceResult(approvedNow, gate, review.body)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }
