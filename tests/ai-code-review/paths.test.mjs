@@ -24,6 +24,16 @@ describe('createRepoReader', () => {
         assert.equal(read.realPath('src/inside.md'), 'REVIEW.md')
         assert.equal(read.realPath('src/REVIEW.md'), null)
     })
+    it('resolves a missing path to where it would be, through symlinks', () => {
+        symlinkSync('src', join(repo, 'src-link'))
+        symlinkSync('src/gone.md', join(repo, 'dangling.md'))
+        assert.equal(read.resolvePath('src/inside.md'), 'REVIEW.md')
+        assert.equal(read.resolvePath('src-link/new.md'), 'src/new.md')
+        assert.equal(read.resolvePath('dangling.md'), 'src/gone.md')
+        assert.equal(read.resolvePath('missing/dir/x.md'), 'missing/dir/x.md')
+        assert.equal(read.resolvePath('linked-dir/x'), null)
+        assert.equal(read.resolvePath('src/REVIEW.md'), null)
+    })
     it('returns null for a missing file, a directory and an unsafe path', () => {
         assert.equal(read('nope.md'), null)
         assert.equal(read('src'), null)

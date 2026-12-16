@@ -1,5 +1,5 @@
-import { readFileSync, realpathSync } from 'node:fs'
-import { join, posix, relative, sep } from 'node:path'
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import { isAbsolute, join, posix, relative, sep } from 'node:path'
 
 export function safeRepoPath(path) {
     if (typeof path !== 'string' || path === '' || path.startsWith('/') || path.includes('\0')) return null
@@ -24,6 +24,29 @@ export function createRepoReader(workspace) {
             return null
         }
     }
+    // Like realPath, but a missing file resolves to where it would be. A PR that deletes the target of
+    // a rule symlink leaves the link dangling, and the deleted path must still match it.
+    function resolvePath(path, hops = 0) {
+        const safe = safeRepoPath(path)
+        if (!safe || hops > 40) return null
+        const real = realPath(safe)
+        if (real !== null) return real
+        const parent = posix.dirname(safe) === '.' ? '' : resolvePath(posix.dirname(safe), hops + 1)
+        if (parent === null) return null
+        const here = posix.join(parent, posix.basename(safe))
+        let link
+        try {
+            if (!lstatSync(join(root, here)).isSymbolicLink()) return null
+            link = readlinkSync(join(root, here))
+        } catch {
+            return here
+        }
+        if (isAbsolute(link)) {
+            if (!link.startsWith(root + sep)) return null
+            return resolvePath(relative(root, link).split(sep).join(posix.sep), hops + 1)
+        }
+        return resolvePath(posix.join(parent, link), hops + 1)
+    }
     function readRepoFile(path) {
         const real = realPath(path)
         if (real === null) return null
@@ -34,5 +57,6 @@ export function createRepoReader(workspace) {
         }
     }
     readRepoFile.realPath = realPath
+    readRepoFile.resolvePath = resolvePath
     return readRepoFile
 }

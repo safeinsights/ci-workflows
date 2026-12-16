@@ -235,7 +235,7 @@ export async function runReview(ctx) {
     const full = parseDiff(fullText)
     const changedFiles = [...full.keys()]
     const rules = collectRules(changedFiles, ctx.readRepoFile)
-    const ruleChanges = changedRuleFiles(changedFiles, rules, ctx.readRepoFile.realPath)
+    const ruleChanges = changedRuleFiles(changedFiles, rules, ctx.readRepoFile.resolvePath)
     const prior = latestMarker(reviews)
 
     if (ctx.eventName === 'pull_request_review') {
