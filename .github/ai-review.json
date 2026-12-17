@@ -1,1 +1,1 @@
-{ "depth": "quick" }
+{ "depth": "quick", "protectedPaths": ["ai-code-review/**"] }

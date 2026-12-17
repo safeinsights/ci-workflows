@@ -308,7 +308,8 @@ those steps. Locally: `actionlint` from the repo root.
 
 `ai-code-review-unit` runs the `node:test` tests of `ai-code-review/` (`node --test tests/ai-code-review/*.test.mjs`
 locally). `ai-code-review.yaml` also runs on each PR of this repo in enforce mode, at `depth: quick`
-(`.github/ai-review.json`). Most PRs here change `.github/**`, so that check fails until a person
+(`.github/ai-review.json`). That file also protects `ai-code-review/**`, so the gate never approves a
+change to its own code. Most PRs here change one of these paths, so that check fails until a person
 approves the head commit and re-runs it. The check is not required in this repo.
 
 ## `ai-code-review.yaml`

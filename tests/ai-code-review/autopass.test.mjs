@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { autoPass, changedPaths, verdictLine } from '../../ai-code-review/autopass.mjs'
+import { parseSettings } from '../../ai-code-review/settings.mjs'
 
 const pull = { changed_files: 1, base: { ref: 'main', repo: { default_branch: 'main' } } }
 const facts = {
@@ -32,6 +34,12 @@ describe('autoPass', () => {
         assert.equal(ruleOf({ files: [{ filename: 'src/lib/permissions.ts', additions: 1, deletions: 0 }] }), 5)
         assert.equal(ruleOf({ files: [{ filename: 'src/x.ts', previous_filename: '.github/CODEOWNERS', additions: 0, deletions: 0 }] }), 5)
         assert.equal(ruleOf({ ruleChanges: ['CONVENTIONS.md'] }), 5)
+    })
+    it("rule 5: this repo's settings protect the gate's own code", () => {
+        const { protectedPaths } = parseSettings(readFileSync(new URL('../../.github/ai-review.json', import.meta.url), 'utf8'))
+        for (const filename of ['ai-code-review/orchestrate.mjs', 'ai-code-review/prompts/judge.md', '.github/workflows/ai-code-review.yaml']) {
+            assert.equal(ruleOf({ protectedPaths, files: [{ filename, additions: 1, deletions: 0 }] }), 5, filename)
+        }
     })
     it('rule 6: refuses a PR over the size limit', () => {
         assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 300, deletions: 101 }] }), 6)
