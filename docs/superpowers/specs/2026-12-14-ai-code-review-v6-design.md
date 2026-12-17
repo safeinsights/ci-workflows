@@ -12,7 +12,7 @@ check that GitHub requires, and that check can stand in for the approval:
 
 - A risk judge rates the impact that a bug in the PR could have.
 - The check passes without a person when the impact is low, the review has no open findings that
-  block, the author and every commit come from members of the `safeinsights` GitHub org, and the PR
+  block, the author and every commit come from people with write access to the repo, and the PR
   changes no protected path.
 - In all other cases the check fails until a person approves the head commit.
 - The default branch requires the check and 0 approvals. The author merges, or turns on auto-merge.
@@ -22,7 +22,7 @@ pinned commit, and it trusts nothing that another workflow can write.
 
 ## Out of scope
 
-- A pass without a person for PRs from people who are not public org members, from forks, or from
+- A pass without a person for PRs from people without write access to the repo, from forks, or from
   bots (Dependabot).
 - A bot that approves or merges. The author merges.
 - A change to the finders, the verifiers or the v5 pass or fail rule in observe mode.
