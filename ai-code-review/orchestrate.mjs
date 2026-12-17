@@ -238,6 +238,22 @@ async function verdictRound(ctx, pr, settings, facts) {
     }
 }
 
+// The gate ran for minutes. If a person approved in that time, a bot approval would stay behind
+// their approval and count as the required one after theirs is dismissed. If the head moved, the
+// approval would be for code that the next run has not reviewed.
+async function recheckBeforeApproval(ctx, pr, permissionOf, gate) {
+    const commits = await ctx.github.pullCommits(pr.number)
+    const listedHead = commits.at(-1)?.sha
+    if (listedHead !== pr.head.sha) {
+        return { ok: false, rule: 4, reason: `The PR head is now ${listedHead}, not the reviewed ${pr.head.sha}.` }
+    }
+    const reviews = await ctx.github.listReviews(pr.number)
+    if (await hasHumanApproval(reviews, pr.head.sha, permissionOf)) {
+        return { ok: false, error: 'A person approved the head commit during the review, so only that approval counts.' }
+    }
+    return gate
+}
+
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
     const head = pr.head.sha
@@ -330,10 +346,12 @@ export async function runReview(ctx) {
     }
     // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
-    const { judgement, gate } =
+    const verdict =
         enforce || ctx.judge
             ? await verdictRound(ctx, pr, settings, { fullText, rules, findersFailed, open, ruleChanges })
             : { judgement: null, gate: null }
+    const { judgement } = verdict
+    const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate) : verdict.gate
     const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
     // Only the pinned ruleset run approves: a repo's own caller runs code that the PR can change.
     const approve = enforce && gate.ok

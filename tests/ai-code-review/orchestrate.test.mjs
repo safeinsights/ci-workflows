@@ -42,7 +42,7 @@ function setup({
             return text
         },
         pullFiles: async () => prFiles,
-        pullCommits: async () => prCommits,
+        pullCommits: async () => (typeof prCommits === 'function' ? prCommits() : prCommits),
         isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
         permission: async (login) => (login === 'ann' ? 'write' : 'none'),
@@ -546,6 +546,31 @@ describe('runReview in enforce mode', () => {
         const moved = [{ sha: OLD, author: { login: 'ann' }, committer: { login: 'ann' } }]
         const s = setup({ ...clean, prCommits: moved })
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
+    })
+
+    it('does not approve when a person approves the head while the gate runs', async () => {
+        let calls = 0
+        const s = setup({ ...clean, reviews: () => (calls++ === 0 ? [botApproval] : [botApproval, approval]) })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.match(s.posted[0].body, /A person approved the head commit during the review/)
+        assert.deepEqual(
+            s.dismissed.map(([, id]) => id),
+            [99],
+        )
+        assert.equal(result.pass, true)
+        assert.deepEqual(result.reasons, ['A person approved the head commit.'])
+    })
+
+    it('does not approve when the head moves after the gate passed', async () => {
+        let calls = 0
+        const commit = (sha) => [{ sha, author: { login: 'ann' }, committer: { login: 'ann' } }]
+        const s = setup({ ...clean, prCommits: () => commit(calls++ === 0 ? HEAD : OLD) })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(calls, 2)
+        assert.equal(s.posted[0].event, 'COMMENT')
         assert.equal(result.pass, false)
         assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
     })
