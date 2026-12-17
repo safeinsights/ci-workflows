@@ -52,13 +52,28 @@ export const MAX_REASONS = 800
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim()
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
+const GUIDES = {
+    default: 'They used the default risk guide.',
+    repo: "They used this repo's risk guide.",
+    unreadable: "The repo's risk guide could not be read.",
+}
+
+function votesLine(j) {
+    if (!j.votes.length) return 'No judge gave a rating.'
+    if (j.votes.length < JUDGES) return `Only ${j.votes.length} of ${JUDGES} judges gave a rating (${j.votes.join(', ')}), so the risk is not known.`
+    if (j.votes.every((v) => v === j.votes[0])) return `All ${JUDGES} judges rated this PR as ${j.votes[0]} risk.`
+    return `The judges rated this PR ${j.votes.join(', ')}. The highest rating counts.`
+}
+
 // The reach and the reasons let a person audit each pass.
-export function riskLine(j) {
-    if (j.guide === 'skipped') return `Risk: not judged. ${j.reasons}`
-    const lines = [`Risk: ${j.impact} (judges: ${j.votes.join(', ') || 'none'}; ${j.guide} guide).`]
-    const reach = j.reach.slice(0, MAX_REACH).map((r) => cut(oneLine(r), MAX_REACH_TEXT))
-    if (j.reach.length > MAX_REACH) reach.push(`${j.reach.length - MAX_REACH} more`)
-    if (reach.length) lines.push(`Reach: ${reach.join('; ')}.`)
-    if (j.reasons) lines.push(`Reasons: ${cut(oneLine(j.reasons), MAX_REASONS)}`)
+export function riskSection(j) {
+    if (j.guide === 'skipped') return `### Risk: not judged\n${j.reasons}`
+    const lines = [`### Risk: ${j.impact}`, [votesLine(j), GUIDES[j.guide]].filter(Boolean).join(' ')]
+    const reach = j.reach.slice(0, MAX_REACH).map((r) => `- ${cut(oneLine(r), MAX_REACH_TEXT)}`)
+    if (j.reach.length > MAX_REACH) reach.push(`- ${j.reach.length - MAX_REACH} more`)
+    if (reach.length) lines.push('', '**What a bug could affect**', ...reach)
+    if (j.reasons) {
+        lines.push('', '<details><summary>Why the judges gave this rating</summary>', '', cut(oneLine(j.reasons), MAX_REASONS), '', '</details>')
+    }
     return lines.join('\n')
 }

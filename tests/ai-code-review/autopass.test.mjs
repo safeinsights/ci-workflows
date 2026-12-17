@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { autoPass, changedPaths, verdictLine } from '../../ai-code-review/autopass.mjs'
+import { autoPass, changedPaths, verdictLine, verdictSummary } from '../../ai-code-review/autopass.mjs'
 import { parseSettings } from '../../ai-code-review/settings.mjs'
 
 const pull = { changed_files: 1, base: { ref: 'main', repo: { default_branch: 'main' } } }
@@ -10,7 +10,7 @@ const facts = {
     membership: null,
     files: [{ filename: 'src/a.ts', additions: 3, deletions: 1 }],
     protectedPaths: ['src/lib/permissions.ts'],
-    maxChangedLines: 400,
+    maxChangedLines: 1500,
     openImportant: 0,
     openPreExisting: 0,
     ruleChanges: [],
@@ -24,8 +24,8 @@ describe('autoPass', () => {
         assert.equal(ruleOf({ pull: { ...pull, base: { ref: 'dev', repo: { default_branch: 'main' } } } }), 1)
     })
     it('rules 2 and 3: pass the membership problem on', () => {
-        assert.equal(ruleOf({ membership: 'The author eve is not a public member of safeinsights.' }), 2)
-        assert.equal(ruleOf({ membership: 'Commit c9 is by eve, who is not a public member of safeinsights.' }), 3)
+        assert.equal(ruleOf({ membership: 'The author eve does not have write access to the repo.' }), 2)
+        assert.equal(ruleOf({ membership: 'Commit c9 is by eve, who does not have write access to the repo.' }), 3)
     })
     it('rule 4: refuses a file list that the API cut off', () => {
         assert.equal(ruleOf({ pull: { ...pull, changed_files: 3001 } }), 4)
@@ -42,7 +42,8 @@ describe('autoPass', () => {
         }
     })
     it('rule 6: refuses a PR over the size limit', () => {
-        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 300, deletions: 101 }] }), 6)
+        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 1000, deletions: 501 }] }), 6)
+        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 1000, deletions: 500 }] }), undefined)
     })
     it('rule 7: refuses open Important or Pre-existing findings', () => {
         assert.equal(ruleOf({ openImportant: 1 }), 7)
@@ -68,7 +69,6 @@ describe('autoPass', () => {
             ],
             impact: 'medium',
             maxAutoPassImpact: 'medium',
-            maxChangedLinesMedium: 200,
             testPaths: ['**/*.test.*'],
         }
         const mediumRuleOf = (overrides) => autoPass({ ...medium, ...overrides }).rule
@@ -77,8 +77,9 @@ describe('autoPass', () => {
         it('rule 8: still refuses high and unknown', () => {
             for (const impact of ['high', 'unknown']) assert.equal(mediumRuleOf({ impact }), 8)
         })
-        it('rule 9: refuses a medium PR over the medium size limit', () => {
-            assert.equal(mediumRuleOf({ maxChangedLinesMedium: 10 }), 9)
+        it('has no smaller size limit for a medium PR', () => {
+            const large = [{ filename: 'src/a.ts', additions: 1400, deletions: 0 }, medium.files[1]]
+            assert.deepEqual(autoPass({ ...medium, files: large }), { ok: true, impact: 'medium' })
         })
         it('rule 9: refuses a medium PR that adds no test lines', () => {
             const onlySource = [{ filename: 'src/a.ts', additions: 3, deletions: 1 }]
@@ -87,7 +88,7 @@ describe('autoPass', () => {
             assert.equal(mediumRuleOf({ files: deletedTest }), 9)
         })
         it('does not apply the medium checks to a low PR', () => {
-            assert.deepEqual(autoPass({ ...medium, impact: 'low', maxChangedLinesMedium: 0, testPaths: ['nothing'] }), { ok: true, impact: 'low' })
+            assert.deepEqual(autoPass({ ...medium, impact: 'low', testPaths: ['nothing'] }), { ok: true, impact: 'low' })
         })
     })
 })
@@ -103,6 +104,52 @@ describe('verdictLine', () => {
             'Needs a person: rule 8. The judged impact is high.',
         )
         assert.equal(verdictLine({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce'), 'Needs a person. The verdict is not available: HTTP 502')
+    })
+})
+
+describe('verdictSummary', () => {
+    const approval = 'a reviewer with write access approves the latest commit and re-runs this check.'
+
+    it('says that the PR is approved, with the risk', () => {
+        assert.deepEqual(verdictSummary({ ok: true, impact: 'low' }, 'enforce'), {
+            title: 'approved',
+            lines: ['No blocking problems found, and the risk is low. This PR does not need a review from a person.'],
+        })
+        assert.match(verdictSummary({ ok: true, impact: 'medium' }, 'enforce').lines[0], /the risk is medium and the PR adds tests\./)
+    })
+
+    it('gives the reason, the next step and the rule when a person must approve', () => {
+        const high = verdictSummary(autoPass({ ...facts, impact: 'high' }), 'enforce')
+        assert.deepEqual(high, {
+            title: 'a person must approve this PR',
+            lines: ['**Why:** The judged impact is high.', `**Next step:** A${approval.slice(1)}`],
+            rule: 8,
+        })
+    })
+
+    it('names what the author can do when a push can repair the rule', () => {
+        const findings = verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'enforce')
+        assert.equal(findings.lines[1], `**Next step:** Correct the findings and push, or ${approval}`)
+        const noTests = verdictSummary(autoPass({ ...facts, impact: 'medium', maxAutoPassImpact: 'medium', testPaths: ['**/*.test.*'] }), 'enforce')
+        assert.equal(noTests.lines[1], `**Next step:** Add tests and push, or ${approval}`)
+        // A finder that failed found nothing to correct.
+        assert.equal(verdictSummary(autoPass({ ...facts, findersFailed: 1 }), 'enforce').lines[1], `**Next step:** A${approval.slice(1)}`)
+    })
+
+    it('gives an error as the reason, with no rule', () => {
+        const s = verdictSummary({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce')
+        assert.equal(s.lines[0], '**Why:** The verdict is not available: HTTP 502')
+        assert.equal(s.rule, undefined)
+    })
+
+    it('says what enforce mode would do in observe mode, with no next step', () => {
+        const pass = verdictSummary({ ok: true, impact: 'low' }, 'observe')
+        assert.equal(pass.title, 'would be approved')
+        assert.match(pass.lines[1], /observe mode/)
+        const failed = verdictSummary({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'observe')
+        assert.equal(failed.title, 'would need a person')
+        assert.equal(failed.lines.length, 2)
+        assert.doesNotMatch(failed.lines.join(' '), /Next step/)
     })
 })
 

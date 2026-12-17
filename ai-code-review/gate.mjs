@@ -9,6 +9,7 @@ const DECIDING = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 // On a public repo anyone can submit an approval; only people with write access count. Ask for the
 // permission: author_association shows a private org member as CONTRIBUTOR to GITHUB_TOKEN.
 const WRITE = new Set(['admin', 'maintain', 'write'])
+export const canWrite = (permission) => WRITE.has(permission)
 
 export async function hasHumanApproval(reviews, headSha, permissionOf) {
     const latest = new Map()

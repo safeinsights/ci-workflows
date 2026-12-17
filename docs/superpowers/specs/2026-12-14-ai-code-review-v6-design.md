@@ -12,7 +12,7 @@ check that GitHub requires, and that check can stand in for the approval:
 
 - A risk judge rates the impact that a bug in the PR could have.
 - The check passes without a person when the impact is low, the review has no open findings that
-  block, the author and every commit come from members of the `safeinsights` GitHub org, and the PR
+  block, the author and every commit come from people with write access to the repo, and the PR
   changes no protected path.
 - In all other cases the check fails until a person approves the head commit.
 - The default branch requires the check and 0 approvals. The author merges, or turns on auto-merge.
@@ -22,7 +22,7 @@ pinned commit, and it trusts nothing that another workflow can write.
 
 ## Out of scope
 
-- A pass without a person for PRs from people who are not public org members, from forks, or from
+- A pass without a person for PRs from people without write access to the repo, from forks, or from
   bots (Dependabot).
 - A bot that approves or merges. The author merges.
 - A change to the finders, the verifiers or the v5 pass or fail rule in observe mode.
@@ -61,8 +61,8 @@ The mode is `observe` only when the run has both signs of `workflow_call`: the `
 `MODE=enforce` or `MODE=observe`.
 
 In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
-The review body says what `enforce` would do: `Would pass without a person.` or
-`Needs a person: <reason>`.
+The review body says what `enforce` would do: its heading is `AI review: would be approved` or
+`AI review: would need a person`, with the reason.
 
 In `enforce` the workflow runs from its own `on: pull_request` trigger. A ruleset ignores `types`
 and starts the workflow only for `opened`, `synchronize` and `reopened`, so no run starts when a
@@ -78,7 +78,7 @@ A repo puts its settings in `.github/ai-review.json`:
 ```json
 { "depth": "standard",
   "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"],
-  "maxChangedLines": 400 }
+  "maxChangedLines": 1500 }
 ```
 
 The script reads the file from the PR's base commit through the API, so a PR cannot change the
@@ -109,14 +109,15 @@ must be a pass or a failure that the rules below give.
    needs (an API error), the review is still posted and the check fails with the reason. In
    `observe` the review says that the verdict is not available and keeps the v5 result.
    1. The PR targets the default branch.
-   2. The author is a public member of the `safeinsights` org (see Membership).
+   2. The author has write access to the repo (see Membership).
    3. Every commit passes the commit check (see Membership).
    4. The file and commit lists are for the reviewed head: the last listed commit is the head that
       was reviewed, and the API lists as many files as the PR's `changed_files` (the list stops at
       3000).
    5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
       Renamed files count with their old path too.
-   6. The PR changes at most `maxChangedLines` lines (additions plus deletions).
+   6. The PR changes at most `maxChangedLines` lines (additions plus deletions). The default is
+      1500 since v6.2.0 (before: 400), and medium risk has no smaller limit of its own.
    7. Every finder run completed, and 0 open Important and 0 open Pre-existing findings. A failed
       finder reviewed nothing, so its empty list is no proof. A finding on a file that the PR
       deletes counts.
@@ -134,9 +135,11 @@ A rule file that a root rule file imports with `@` is a rule file too. If a rule
 is in a symlinked folder, the file that the symlinks lead to and each symlink on the way are rule
 files too. This is also true when the PR deletes that file, so the rule file's link is dangling.
 
-The review body ends with the result: `Passes without a person.` or `Needs a person: rule 5,
-src/lib/permissions.ts.` It also gives the judged impact, the reach (at most 5 items) and the
-reasons (at most 800 characters), so that a person can audit each merge.
+The review body starts with the result (since v6.2.0): the heading `AI review: approved` or
+`AI review: a person must approve this PR`, then the reason and the next step. The findings come
+next, then the judged impact, the reach (at most 5 items, as a list) and the reasons (at most 800
+characters, in a collapsed section), so that a person can audit each merge. A small footer gives
+the round, the depth and the number of the rule that failed.
 
 ### Approval by a person
 
@@ -188,8 +191,8 @@ Output schema:
 
 Three judges run with `sol`. The impact is `low` only when all three return `low`. Otherwise it is
 the highest level that any judge returns. A judge that fails after one retry makes the impact
-`unknown`, which fails the gate. The review body gets one line, for example
-`Risk: low (3 of 3 judges, repo guide).`
+`unknown`, which fails the gate. The review body gets a `Risk` section, for example
+`All 3 judges rated this PR as low risk. They used this repo's risk guide.`
 
 ### Risk guide
 
@@ -207,16 +210,16 @@ no judge runs and the impact is `unknown` (guide `unreadable`).
 
 ## Membership
 
-`GITHUB_TOKEN` cannot see private org membership, and there is no App. The check uses public
-membership:
+`GITHUB_TOKEN` cannot see private org membership, and there is no App. Since v6.2.0 the check uses
+write access to the repo, which the token can read, so no member has to make their membership
+public. An outside collaborator with write access passes too:
 
-- Author: `GET /orgs/safeinsights/public_members/{login}` returns 204. Members who want the check to
-  pass their PRs make their membership public.
-- Commits: for each commit, the GitHub accounts of the author and the committer must both be public
-  members. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
-  interface); the author of such a commit must still be a member.
-- A request that fails (network, rate limit, a status other than 204 or 404) counts as "not a
-  member".
+- Author: `GET /repos/{repo}/collaborators/{login}/permission` returns `write`, `maintain` or `admin`.
+- Commits: for each commit, the GitHub accounts of the author and the committer must both have write
+  access. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
+  interface); the author of such a commit must still have write access.
+- A request that fails (network, rate limit, a status other than 200 or 404) counts as "no write
+  access".
 - A PR with 250 or more commits fails: the API lists at most 250.
 - Limit: GitHub links a commit to an account by the email in the commit, and does not verify it. A
   person with write access can push a commit with a member's email. Only required signed commits
@@ -261,7 +264,7 @@ For `enforce`, the default branch needs:
 ## Tests
 
 - Unit tests (`node --test`): settings read, mode, the gate rules (one test that fails each),
-  membership with public membership, the enforce-mode review (full diff, no marker trust), and the
+  membership with write access, the enforce-mode review (full diff, no marker trust), and the
   judge.
 - `ai-code-review.yaml` runs on this repo's own PRs in `enforce` mode, with `.github/ai-review.json`
   set to `quick`. This replaces `ai-code-review-self-test.yaml`.

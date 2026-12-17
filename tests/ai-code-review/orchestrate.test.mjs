@@ -43,9 +43,8 @@ function setup({
         },
         pullFiles: async () => prFiles,
         pullCommits: async () => (typeof prCommits === 'function' ? prCommits() : prCommits),
-        isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
-        permission: async (login) => (login === 'ann' ? 'write' : 'none'),
+        permission: async (login) => (members.includes(login) ? 'write' : 'none'),
         listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
         diff: async (base, head) => {
             const key = `${base}...${head}`
@@ -409,7 +408,7 @@ describe('runReview with the judge', () => {
         const judgePrompt = s.prompts.find((p) => p.schemaPath === 'judge.json').prompt
         assert.match(judgePrompt, /`low`: a bug stays inside one screen/)
         assert.match(judgePrompt, /\/tmp\/full\.diff/)
-        assert.match(s.posted[0].body, /Risk: low \(judges: low, low, low; default guide\)\./)
+        assert.match(s.posted[0].body, /### Risk: low\nAll 3 judges rated this PR as low risk\. They used the default risk guide\./)
     })
 
     it('uses the repo guide when the base commit has one', async () => {
@@ -423,7 +422,7 @@ describe('runReview with the judge', () => {
         const s = setup({ diffs: fullOnlyA, finder: () => ({ findings: [pre] }) })
         await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.equal(countOf(s.prompts, 'judge.json'), 0)
-        assert.match(s.posted[0].body, /Risk: not judged\./)
+        assert.match(s.posted[0].body, /### Risk: not judged\n/)
     })
 })
 
@@ -437,7 +436,7 @@ describe('runReview in enforce mode', () => {
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
         assert.equal(countOf(s.prompts, 'judge.json'), 3)
         assert.equal(result.pass, true)
-        assert.match(s.posted[0].body, /Passes without a person\./)
+        assert.match(s.posted[0].body, /^## AI review: approved\n\nNo blocking problems found, and the risk is low\./)
         assert.equal(s.posted[0].event, 'APPROVE')
         assert.deepEqual(s.dismissed, [])
     })
@@ -515,7 +514,7 @@ describe('runReview in enforce mode', () => {
             const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
             assert.equal(result.pass, true)
             assert.match(result.reasons[0], /medium impact/)
-            assert.match(s.posted[0].body, /Passes without a person at medium impact\./)
+            assert.match(s.posted[0].body, /^## AI review: approved\n\nNo blocking problems found, and the risk is medium and the PR adds tests\./)
         })
 
         it('needs a person when the PR adds no tests', async () => {
@@ -575,10 +574,10 @@ describe('runReview in enforce mode', () => {
         assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
     })
 
-    it('fails when the author is not a public member', async () => {
+    it('fails when the author has no write access', async () => {
         const s = setup({ ...clean, members: [] })
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
-        assert.match(result.reasons[0], /rule 2\. The author ann is not a public member/)
+        assert.match(result.reasons[0], /rule 2\. The author ann does not have write access/)
     })
 
     it('does not trust a marker: reviews the full diff and gates on this round only', async () => {
@@ -635,7 +634,8 @@ describe('runReview in enforce mode', () => {
         const result = await runReview(ctx)
         assert.equal(result.pass, false)
         assert.equal(s.posted.length, 1)
-        assert.match(s.posted[0].body, /Needs a person\. The verdict is not available: HTTP 502/)
+        assert.match(s.posted[0].body, /^## AI review: a person must approve this PR\n\n\*\*Why:\*\* The verdict is not available: HTTP 502/)
+        assert.match(s.posted[0].body, /\*\*Next step:\*\* A reviewer with write access approves the latest commit and re-runs this check\./)
         assert.match(result.reasons[0], /The verdict is not available: HTTP 502/)
     })
 })
@@ -645,7 +645,8 @@ describe('runReview in observe mode with the judge', () => {
         const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: OLD, body: '' }
         const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }) })
         await runReview(s.ctx('pull_request', 'opened', { judging: true }))
-        assert.match(s.posted[0].body, /Would pass without a person\./)
+        assert.match(s.posted[0].body, /^## AI review: would be approved\n/)
+        assert.match(s.posted[0].body, /observe mode/)
         assert.equal(s.posted[0].event, 'COMMENT')
         const failing = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [], reviews: [botApproval] })
         await runReview(failing.ctx('pull_request', 'synchronize', { judging: true }))
@@ -656,7 +657,9 @@ describe('runReview in observe mode with the judge', () => {
         const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [] })
         const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))
         assert.equal(result.pass, true)
-        assert.match(s.posted[0].body, /Needs a person: rule 2\./)
+        assert.match(s.posted[0].body, /^## AI review: would need a person\n\n\*\*Why:\*\* The author ann does not have write access/)
+        assert.doesNotMatch(s.posted[0].body, /Next step/)
+        assert.match(s.posted[0].body, /<sub>Round 1 · standard depth · rule 2<\/sub>/)
     })
 
     it('posts the review and keeps the v5 result when the gate cannot read the PR', async () => {

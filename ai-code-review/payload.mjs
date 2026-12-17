@@ -5,7 +5,7 @@ import { writeMarker } from './marker.mjs'
 
 const TAG = { important: 'Important', pre_existing: 'Pre-existing', nit: 'Nit' }
 const BLOCKING = new Set(['important', 'pre_existing'])
-const MARKER_START = '\n<!-- ai-code-review v5 '
+const FOOTER_START = '\n<sub>Round '
 
 export function formatCount({ important, pre_existing, nit }) {
     return `${important} important, ${pre_existing} pre-existing, ${nit} ${nit === 1 ? 'nit' : 'nits'}`
@@ -18,12 +18,13 @@ function outsideItem(f) {
     return `- **${TAG[f.severity]}** ${at(f)}: ${f.summary}${evidence}`
 }
 
-function headline({ emptyRound, finderRuns, findings }) {
+function headline({ emptyRound, finderRuns, findings }, inlineCount) {
     if (emptyRound) return 'No new changes to review since the last round.'
     if (!findings.length) {
-        return `No issues found. ${finderRuns} finder run(s) checked this round's changes against the repo rules.`
+        const reviewers = finderRuns === 1 ? '1 reviewer' : `${finderRuns} reviewers`
+        return `No problems found. ${reviewers} checked this round's changes against the repo rules.`
     }
-    return `${formatCount(countBySeverity(findings))}.`
+    return `${formatCount(countBySeverity(findings))}.${inlineCount ? ' See the inline comments.' : ''}`
 }
 
 // Kept for the recheck in later rounds; the evidence is cut so the review body stays small.
@@ -39,12 +40,15 @@ export function openEntry(f) {
 }
 
 export function buildReview(input) {
-    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, risk, approve } = input
+    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, verdict, risk, approve } = input
     const inline = findings.filter((f) => commentable.get(f.file)?.has(f.line))
     const outside = findings.filter((f) => !commentable.get(f.file)?.has(f.line))
     const open = [...findings.filter((f) => BLOCKING.has(f.severity)).map(openEntry), ...stillOpen]
 
-    const lines = [`### AI code review (round ${round}, ${depth})`, '', headline(input)]
+    // The decision first, then the findings, then the risk: a reader needs them in that order.
+    const lines = [verdict ? `## AI review: ${verdict.title}` : '## AI review']
+    if (verdict) lines.push('', verdict.lines.join('\n\n'))
+    lines.push('', '### Findings', headline(input, inline.length))
     if (outside.length) {
         lines.push('', 'Outside the diff:', ...outside.map(outsideItem))
     }
@@ -64,7 +68,8 @@ export function buildReview(input) {
     if (risk) lines.push('', risk)
     for (const note of notes) lines.push('', `> ${note}`)
     const fingerprints = [...new Set([...priorFingerprints, ...findings.map(fingerprint)])]
-    lines.push('', writeMarker({ head: headSha, round, open, fingerprints }))
+    const footer = [`Round ${round}`, `${depth} depth`, ...(verdict?.rule ? [`rule ${verdict.rule}`] : [])]
+    lines.push('', `<sub>${footer.join(' · ')}</sub>`, '', writeMarker({ head: headSha, round, open, fingerprints }))
 
     return {
         open,
@@ -85,10 +90,11 @@ export function buildReview(input) {
 export function withoutInline(review) {
     if (!review.comments.length) return review
     const moved = review.comments.map((c) => `- \`${c.path}:${c.line}\` ${c.body.split('\n')[0]}`)
-    const i = review.body.lastIndexOf(MARKER_START)
+    // Before the footer, which is the last one in the body: model text can hold the same characters.
+    const i = review.body.lastIndexOf(FOOTER_START)
     return {
         ...review,
         comments: [],
-        body: `${review.body.slice(0, i)}\n\nGitHub refused these as inline comments:\n${moved.join('\n')}\n${review.body.slice(i)}`,
+        body: `${review.body.slice(0, i)}\nGitHub refused these as inline comments:\n${moved.join('\n')}\n${review.body.slice(i)}`,
     }
 }

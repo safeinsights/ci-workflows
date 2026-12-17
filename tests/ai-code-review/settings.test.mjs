@@ -5,9 +5,8 @@ import { DEFAULT_TEST_PATHS, loadSettings, parseSettings, SETTINGS_PATH } from '
 const DEFAULTS = {
     depth: 'standard',
     protectedPaths: [],
-    maxChangedLines: 400,
+    maxChangedLines: 1500,
     maxAutoPassImpact: null,
-    maxChangedLinesMedium: 200,
     testPaths: DEFAULT_TEST_PATHS,
 }
 
@@ -25,7 +24,6 @@ describe('parseSettings', () => {
             protectedPaths: ['src/x/**'],
             maxChangedLines: 50,
             maxAutoPassImpact: 'low',
-            maxChangedLinesMedium: 20,
             testPaths: ['spec/**'],
         }
         assert.deepEqual(parseSettings(JSON.stringify(all), 'quick'), all)
@@ -39,7 +37,8 @@ describe('parseSettings', () => {
             '{"maxChangedLines":-1}',
             '{"mode":"x"}',
             '{"maxAutoPassImpact":"high"}',
-            '{"maxChangedLinesMedium":1.5}',
+            // The medium size limit was removed, so its key is unknown now.
+            '{"maxChangedLinesMedium":200}',
             '{"testPaths":[]}',
             '{"testPaths":[""]}',
         ]
@@ -52,8 +51,8 @@ describe('parseSettings', () => {
 describe('loadSettings', () => {
     it('reads the file at the given ref', async () => {
         const seen = []
-        const github = { fileAt: async (path, ref) => (seen.push([path, ref]), '{"maxChangedLines":10}') }
-        assert.equal((await loadSettings(github, 'b1', 'standard')).maxChangedLines, 10)
+        const github = { fileAt: async (path, ref) => (seen.push([path, ref]), '{"depth":"deep"}') }
+        assert.equal((await loadSettings(github, 'b1', 'standard')).depth, 'deep')
         assert.deepEqual(seen, [[SETTINGS_PATH, 'b1']])
     })
     it('fails when the read fails, and does not fall back to the defaults', async () => {
