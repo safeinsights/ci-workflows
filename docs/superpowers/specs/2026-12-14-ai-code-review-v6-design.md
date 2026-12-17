@@ -77,8 +77,7 @@ A repo puts its settings in `.github/ai-review.json`:
 
 ```json
 { "depth": "standard",
-  "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"],
-  "maxChangedLines": 400 }
+  "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"] }
 ```
 
 The script reads the file from the PR's base commit through the API, so a PR cannot change the
@@ -116,7 +115,8 @@ must be a pass or a failure that the rules below give.
       3000).
    5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
       Renamed files count with their old path too.
-   6. The PR changes at most `maxChangedLines` lines (additions plus deletions).
+   6. Removed in v6.2.0 (the limit on changed lines). The other numbers stay, because posted
+      reviews cite them.
    7. Every finder run completed, and 0 open Important and 0 open Pre-existing findings. A failed
       finder reviewed nothing, so its empty list is no proof. A finding on a file that the PR
       deletes counts.

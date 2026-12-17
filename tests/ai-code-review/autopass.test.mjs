@@ -10,7 +10,6 @@ const facts = {
     membership: null,
     files: [{ filename: 'src/a.ts', additions: 3, deletions: 1 }],
     protectedPaths: ['src/lib/permissions.ts'],
-    maxChangedLines: 400,
     openImportant: 0,
     openPreExisting: 0,
     ruleChanges: [],
@@ -41,8 +40,8 @@ describe('autoPass', () => {
             assert.equal(ruleOf({ protectedPaths, files: [{ filename, additions: 1, deletions: 0 }] }), 5, filename)
         }
     })
-    it('rule 6: refuses a PR over the size limit', () => {
-        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 300, deletions: 101 }] }), 6)
+    it('has no size limit', () => {
+        assert.deepEqual(autoPass({ ...facts, files: [{ filename: 'src/a.ts', additions: 30000, deletions: 10000 }] }), { ok: true, impact: 'low' })
     })
     it('rule 7: refuses open Important or Pre-existing findings', () => {
         assert.equal(ruleOf({ openImportant: 1 }), 7)
@@ -68,7 +67,6 @@ describe('autoPass', () => {
             ],
             impact: 'medium',
             maxAutoPassImpact: 'medium',
-            maxChangedLinesMedium: 200,
             testPaths: ['**/*.test.*'],
         }
         const mediumRuleOf = (overrides) => autoPass({ ...medium, ...overrides }).rule
@@ -77,8 +75,9 @@ describe('autoPass', () => {
         it('rule 8: still refuses high and unknown', () => {
             for (const impact of ['high', 'unknown']) assert.equal(mediumRuleOf({ impact }), 8)
         })
-        it('rule 9: refuses a medium PR over the medium size limit', () => {
-            assert.equal(mediumRuleOf({ maxChangedLinesMedium: 10 }), 9)
+        it('has no size limit for a medium PR', () => {
+            const large = [{ filename: 'src/a.ts', additions: 30000, deletions: 0 }, medium.files[1]]
+            assert.deepEqual(autoPass({ ...medium, files: large }), { ok: true, impact: 'medium' })
         })
         it('rule 9: refuses a medium PR that adds no test lines', () => {
             const onlySource = [{ filename: 'src/a.ts', additions: 3, deletions: 1 }]
@@ -87,7 +86,7 @@ describe('autoPass', () => {
             assert.equal(mediumRuleOf({ files: deletedTest }), 9)
         })
         it('does not apply the medium checks to a low PR', () => {
-            assert.deepEqual(autoPass({ ...medium, impact: 'low', maxChangedLinesMedium: 0, testPaths: ['nothing'] }), { ok: true, impact: 'low' })
+            assert.deepEqual(autoPass({ ...medium, impact: 'low', testPaths: ['nothing'] }), { ok: true, impact: 'low' })
         })
     })
 })
