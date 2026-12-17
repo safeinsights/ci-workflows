@@ -43,9 +43,8 @@ function setup({
         },
         pullFiles: async () => prFiles,
         pullCommits: async () => (typeof prCommits === 'function' ? prCommits() : prCommits),
-        isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
-        permission: async (login) => (login === 'ann' ? 'write' : 'none'),
+        permission: async (login) => (members.includes(login) ? 'write' : 'none'),
         listReviews: async () => (typeof reviews === 'function' ? reviews() : reviews),
         diff: async (base, head) => {
             const key = `${base}...${head}`
@@ -575,10 +574,10 @@ describe('runReview in enforce mode', () => {
         assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
     })
 
-    it('fails when the author is not a public member', async () => {
+    it('fails when the author has no write access', async () => {
         const s = setup({ ...clean, members: [] })
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
-        assert.match(result.reasons[0], /rule 2\. The author ann is not a public member/)
+        assert.match(result.reasons[0], /rule 2\. The author ann does not have write access/)
     })
 
     it('does not trust a marker: reviews the full diff and gates on this round only', async () => {

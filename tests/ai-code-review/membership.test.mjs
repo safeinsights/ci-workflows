@@ -18,7 +18,7 @@ describe('membershipProblem', () => {
         assert.equal(await membershipProblem({ author: 'ann', commits: [commit('ann'), commit('bob', 'ann')], isMember }), null)
     })
     it('refuses an author who is not a member', async () => {
-        assert.match(await membershipProblem({ author: 'eve', commits: [commit('ann')], isMember }), /eve is not a public member/)
+        assert.match(await membershipProblem({ author: 'eve', commits: [commit('ann')], isMember }), /eve does not have write access/)
     })
     it('refuses a commit by an outside author or committer', async () => {
         assert.match(await membershipProblem({ author: 'ann', commits: [commit('eve', 'ann', 'c9')], isMember }), /c9.*eve/)
@@ -34,8 +34,8 @@ describe('membershipProblem', () => {
         assert.equal(await membershipProblem({ author: 'ann', commits: [commit('ann', 'web-flow')], isMember }), null)
         assert.match(await membershipProblem({ author: 'ann', commits: [commit('web-flow', 'web-flow', 'c9')], isMember }), /c9/)
     })
-    it('treats a failed membership request as not a member', async () => {
-        assert.match(await membershipProblem({ author: 'flaky', commits: [], isMember }), /flaky is not a public member/)
+    it('treats a failed permission request as no write access', async () => {
+        assert.match(await membershipProblem({ author: 'flaky', commits: [], isMember }), /flaky does not have write access/)
     })
     it('refuses a PR that may have more commits than GitHub lists', async () => {
         const many = Array.from({ length: MAX_COMMITS }, (_, i) => commit('ann', 'ann', `c${i}`))

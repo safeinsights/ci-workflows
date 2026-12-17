@@ -93,12 +93,5 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
         pullFiles: (n) => pages(`/repos/${repo}/pulls/${n}/files`, `Listing the files of PR ${n}`, 30),
         // GitHub lists at most 250 commits of a PR.
         pullCommits: (n) => pages(`/repos/${repo}/pulls/${n}/commits`, `Listing the commits of PR ${n}`, 3),
-
-        async isPublicMember(org, login) {
-            const res = await request(`/orgs/${org}/public_members/${encodeURIComponent(login)}`)
-            if (res.status === 204) return true
-            if (res.status === 404) return false
-            return fail(res, `Checking whether ${login} is a public member of ${org}`)
-        },
     }
 }

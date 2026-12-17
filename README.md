@@ -423,7 +423,7 @@ default branch.
 When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
 commit, so a PR cannot change it. The check then passes and approves the PR (an `APPROVE` review by
 github-actions[bot]) only when all of these are true: the PR targets the default branch; the
-author and every commit are public members of `safeinsights`; the PR changes no protected path; it changes at most `maxChangedLines` lines;
+author, and the author and committer of every commit, have write access to the repo; the PR changes no protected path; it changes at most `maxChangedLines` lines;
 every finder run completed and no Important or Pre-existing finding is open; and no judge rates
 the risk `high` (see `maxAutoPassImpact` below). In all other cases the review is a comment, the
 check dismisses the bot's earlier approvals of the PR, and the check fails until a person with
@@ -482,9 +482,9 @@ To turn it on for a repo, in one change window:
 4. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
 5. List in `CODEOWNERS` only the paths that must always have a person.
 
-Members whose PRs should pass without a person make their `safeinsights` membership public. GitHub
-links a commit to an account by its email and does not verify it, so the commit check trusts
-people with write access.
+The write-access rule also passes an outside collaborator with write access. GitHub links a commit
+to an account by its email and does not verify it, so the commit check trusts people with write
+access.
 
 ## `jira-ready-pr.yaml`
 

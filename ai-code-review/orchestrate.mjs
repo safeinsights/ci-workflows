@@ -2,10 +2,10 @@
 import { autoPass, verdictLine } from './autopass.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { botApprovals, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { botApprovals, canWrite, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
-import { membershipProblem, ORG } from './membership.mjs'
+import { membershipProblem } from './membership.mjs'
 import { buildReview, openEntry, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
@@ -183,7 +183,7 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
     const membership = await membershipProblem({
         author: pr.user.login,
         commits,
-        isMember: (login) => ctx.github.isPublicMember(ORG, login),
+        isMember: async (login) => canWrite(await ctx.github.permission(login)),
     })
     const openImportant = importantCount(open)
     return autoPass({

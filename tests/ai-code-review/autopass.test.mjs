@@ -24,8 +24,8 @@ describe('autoPass', () => {
         assert.equal(ruleOf({ pull: { ...pull, base: { ref: 'dev', repo: { default_branch: 'main' } } } }), 1)
     })
     it('rules 2 and 3: pass the membership problem on', () => {
-        assert.equal(ruleOf({ membership: 'The author eve is not a public member of safeinsights.' }), 2)
-        assert.equal(ruleOf({ membership: 'Commit c9 is by eve, who is not a public member of safeinsights.' }), 3)
+        assert.equal(ruleOf({ membership: 'The author eve does not have write access to the repo.' }), 2)
+        assert.equal(ruleOf({ membership: 'Commit c9 is by eve, who does not have write access to the repo.' }), 3)
     })
     it('rule 4: refuses a file list that the API cut off', () => {
         assert.equal(ruleOf({ pull: { ...pull, changed_files: 3001 } }), 4)

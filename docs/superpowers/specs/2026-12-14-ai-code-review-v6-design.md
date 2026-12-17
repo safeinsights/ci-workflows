@@ -109,7 +109,7 @@ must be a pass or a failure that the rules below give.
    needs (an API error), the review is still posted and the check fails with the reason. In
    `observe` the review says that the verdict is not available and keeps the v5 result.
    1. The PR targets the default branch.
-   2. The author is a public member of the `safeinsights` org (see Membership).
+   2. The author has write access to the repo (see Membership).
    3. Every commit passes the commit check (see Membership).
    4. The file and commit lists are for the reviewed head: the last listed commit is the head that
       was reviewed, and the API lists as many files as the PR's `changed_files` (the list stops at
@@ -207,16 +207,16 @@ no judge runs and the impact is `unknown` (guide `unreadable`).
 
 ## Membership
 
-`GITHUB_TOKEN` cannot see private org membership, and there is no App. The check uses public
-membership:
+`GITHUB_TOKEN` cannot see private org membership, and there is no App. Since v6.2.0 the check uses
+write access to the repo, which the token can read, so no member has to make their membership
+public. An outside collaborator with write access passes too:
 
-- Author: `GET /orgs/safeinsights/public_members/{login}` returns 204. Members who want the check to
-  pass their PRs make their membership public.
-- Commits: for each commit, the GitHub accounts of the author and the committer must both be public
-  members. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
+- Author: `GET /repos/{repo}/collaborators/{login}/permission` returns `write`, `maintain` or `admin`.
+- Commits: for each commit, the GitHub accounts of the author and the committer must both have write
+  access. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
   interface); the author of such a commit must still be a member.
-- A request that fails (network, rate limit, a status other than 204 or 404) counts as "not a
-  member".
+- A request that fails (network, rate limit, a status other than 200 or 404) counts as "no write
+  access".
 - A PR with 250 or more commits fails: the API lists at most 250.
 - Limit: GitHub links a commit to an account by the email in the commit, and does not verify it. A
   person with write access can push a commit with a member's email. Only required signed commits
@@ -261,7 +261,7 @@ For `enforce`, the default branch needs:
 ## Tests
 
 - Unit tests (`node --test`): settings read, mode, the gate rules (one test that fails each),
-  membership with public membership, the enforce-mode review (full diff, no marker trust), and the
+  membership with write access, the enforce-mode review (full diff, no marker trust), and the
   judge.
 - `ai-code-review.yaml` runs on this repo's own PRs in `enforce` mode, with `.github/ai-review.json`
   set to `quick`. This replaces `ai-code-review-self-test.yaml`.

@@ -102,13 +102,4 @@ describe('createGitHub', () => {
         assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls/7/files?per_page=100&page=1')
         assert.equal(calls[2].url, 'https://api.github.com/repos/o/r/pulls/7/commits?per_page=100&page=1')
     })
-
-    it('checks public org membership: 204 yes, 404 no, other statuses throw', async () => {
-        const { calls, fetchImpl } = fakeFetch([{ status: 204, body: null }, { status: 404, body: '' }, { status: 500, body: 'x' }])
-        const gh = createGitHub({ token: 't', repo: 'o/r', fetchImpl })
-        assert.equal(await gh.isPublicMember('safeinsights', 'ann'), true)
-        assert.equal(await gh.isPublicMember('safeinsights', 'bob'), false)
-        await assert.rejects(gh.isPublicMember('safeinsights', 'cy'), (err) => err.status === 500)
-        assert.equal(calls[0].url, 'https://api.github.com/orgs/safeinsights/public_members/ann')
-    })
 })
