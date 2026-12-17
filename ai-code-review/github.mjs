@@ -72,6 +72,13 @@ export function createGitHub({ token, repo, apiUrl = 'https://api.github.com', f
             return { ok: true }
         },
 
+        async dismissReview(pr, id, message) {
+            await json(`/repos/${repo}/pulls/${pr}/reviews/${id}/dismissals`, `Dismissing review ${id} of PR ${pr}`, {
+                method: 'PUT',
+                body: { message, event: 'DISMISS' },
+            })
+        },
+
         // null when the file does not exist at that ref.
         async fileAt(path, ref) {
             const encoded = path.split('/').map(encodeURIComponent).join('/')

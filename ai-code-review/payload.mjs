@@ -39,7 +39,7 @@ export function openEntry(f) {
 }
 
 export function buildReview(input) {
-    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, risk } = input
+    const { headSha, round, depth, findings, stillOpen, priorFingerprints, commentable, ruleChanges, notes, risk, approve } = input
     const inline = findings.filter((f) => commentable.get(f.file)?.has(f.line))
     const outside = findings.filter((f) => !commentable.get(f.file)?.has(f.line))
     const open = [...findings.filter((f) => BLOCKING.has(f.severity)).map(openEntry), ...stillOpen]
@@ -70,7 +70,7 @@ export function buildReview(input) {
         open,
         review: {
             commit_id: headSha,
-            event: 'COMMENT',
+            event: approve ? 'APPROVE' : 'COMMENT',
             body: lines.join('\n'),
             comments: inline.map((f) => ({
                 path: f.file,

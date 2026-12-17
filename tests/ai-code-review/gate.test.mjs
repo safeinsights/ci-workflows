@@ -1,7 +1,21 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
+import { botApprovals, decide, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
 import { writeMarker } from '../../ai-code-review/marker.mjs'
+
+describe('botApprovals', () => {
+    it('returns only approvals that the bot gave', () => {
+        const botUser = { login: 'github-actions[bot]', type: 'Bot' }
+        const reviews = [
+            { id: 1, user: botUser, state: 'APPROVED' },
+            { id: 2, user: botUser, state: 'COMMENTED' },
+            { id: 3, user: botUser, state: 'DISMISSED' },
+            { id: 4, user: { login: 'ann', type: 'User' }, state: 'APPROVED' },
+            { id: 5, user: null, state: 'APPROVED' },
+        ]
+        assert.deepEqual(botApprovals(reviews).map((r) => r.id), [1])
+    })
+})
 
 describe('importantCount', () => {
     it('counts entries without severity as Important and skips Pre-existing', () => {

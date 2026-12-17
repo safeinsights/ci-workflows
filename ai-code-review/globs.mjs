@@ -63,7 +63,11 @@ export function globToRegExp(glob) {
     return new RegExp(`^${re}$`, 's')
 }
 
-export function protectedHits(paths, extra) {
-    const patterns = [...BUILT_IN_PROTECTED, ...extra].map(globToRegExp)
+export function matchingPaths(paths, globs) {
+    const patterns = globs.map(globToRegExp)
     return [...new Set(paths)].filter((p) => patterns.some((r) => r.test(p)))
+}
+
+export function protectedHits(paths, extra) {
+    return matchingPaths(paths, [...BUILT_IN_PROTECTED, ...extra])
 }

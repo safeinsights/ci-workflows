@@ -23,4 +23,9 @@ describe('loadGuide', () => {
     it('defines all three levels in the default guide', () => {
         for (const level of ['`low`', '`medium`', '`high`']) assert.ok(DEFAULT_GUIDE.includes(level))
     })
+    it('rates as high the changes that a revert does not repair', () => {
+        const high = DEFAULT_GUIDE.split('\n').find((line) => line.startsWith('- `high`'))
+        const named = ['database schema or migrations', 'effect outside the system', 'send emails', 'call external services', 'write data to outside systems']
+        for (const text of named) assert.ok(high.includes(text), text)
+    })
 })

@@ -22,6 +22,9 @@ export async function hasHumanApproval(reviews, headSha, permissionOf) {
     return false
 }
 
+// Any workflow in the repo posts as this bot, so these can include approvals that the gate never gave.
+export const botApprovals = (reviews) => reviews.filter((r) => r.user?.login === BOT_LOGIN && r.state === 'APPROVED')
+
 export function latestMarker(reviews) {
     for (let i = reviews.length - 1; i >= 0; i--) {
         if (reviews[i].user?.login !== BOT_LOGIN) continue

@@ -1,5 +1,6 @@
 // The rules for a pass without a person, in the spec's order. Pure: the caller gathers the facts.
-import { protectedHits } from './globs.mjs'
+import { matchingPaths, protectedHits } from './globs.mjs'
+import { LEVELS } from './judge.mjs'
 
 export function changedPaths(files) {
     return files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]))
@@ -10,6 +11,8 @@ const fail = (rule, reason) => ({ ok: false, rule, reason })
 export function autoPass(facts) {
     const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
         facts
+    // The fallbacks are the strictest values, for a caller that leaves the settings out.
+    const { maxAutoPassImpact = 'low', maxChangedLinesMedium = 0, testPaths = [] } = facts
     if (pull.base.ref !== pull.base.repo.default_branch) return fail(1, 'The PR does not target the default branch.')
     if (membership?.startsWith('The author')) return fail(2, membership)
     if (membership) return fail(3, membership)
@@ -27,12 +30,25 @@ export function autoPass(facts) {
     if (openImportant || openPreExisting) {
         return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`)
     }
-    if (impact !== 'low') return fail(8, `The judged impact is ${impact}.`)
-    return { ok: true }
+    // Unknown is not a level, so it always fails here.
+    const rank = LEVELS.indexOf(impact)
+    if (rank < 0 || rank > LEVELS.indexOf(maxAutoPassImpact)) return fail(8, `The judged impact is ${impact}.`)
+    if (impact === 'medium') {
+        if (lines > maxChangedLinesMedium) {
+            return fail(9, `The PR changes ${lines} lines; the limit for medium impact is ${maxChangedLinesMedium}.`)
+        }
+        // A rename or a deletion alone adds no test.
+        const tests = matchingPaths(files.filter((f) => (f.additions ?? 0) > 0).map((f) => f.filename), testPaths)
+        if (!tests.length) return fail(9, 'The judged impact is medium and the PR adds no test lines.')
+    }
+    return { ok: true, impact }
 }
 
 export function verdictLine(result, mode) {
-    if (result.ok) return mode === 'enforce' ? 'Passes without a person.' : 'Would pass without a person.'
+    if (result.ok) {
+        const at = result.impact === 'medium' ? ' at medium impact' : ''
+        return mode === 'enforce' ? `Passes without a person${at}.` : `Would pass without a person${at}.`
+    }
     if (result.error) return `Needs a person. ${result.error}`
     return `Needs a person: rule ${result.rule}. ${result.reason}`
 }

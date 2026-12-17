@@ -1,18 +1,49 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadSettings, parseSettings, SETTINGS_PATH } from '../../ai-code-review/settings.mjs'
+import { DEFAULT_TEST_PATHS, loadSettings, parseSettings, SETTINGS_PATH } from '../../ai-code-review/settings.mjs'
+
+const DEFAULTS = {
+    depth: 'standard',
+    protectedPaths: [],
+    maxChangedLines: 400,
+    maxAutoPassImpact: null,
+    maxChangedLinesMedium: 200,
+    testPaths: DEFAULT_TEST_PATHS,
+}
 
 describe('parseSettings', () => {
     it('gives the defaults when the file does not exist', () => {
-        assert.deepEqual(parseSettings(null), { depth: 'standard', protectedPaths: [], maxChangedLines: 400 })
+        assert.deepEqual(parseSettings(null), DEFAULTS)
         assert.equal(parseSettings(null, 'quick').depth, 'quick')
     })
+    it('gives the defaults for the keys that the file leaves out', () => {
+        assert.deepEqual(parseSettings('{}'), DEFAULTS)
+    })
     it('reads every setting', () => {
-        const text = JSON.stringify({ depth: 'deep', protectedPaths: ['src/x/**'], maxChangedLines: 50 })
-        assert.deepEqual(parseSettings(text, 'quick'), { depth: 'deep', protectedPaths: ['src/x/**'], maxChangedLines: 50 })
+        const all = {
+            depth: 'deep',
+            protectedPaths: ['src/x/**'],
+            maxChangedLines: 50,
+            maxAutoPassImpact: 'low',
+            maxChangedLinesMedium: 20,
+            testPaths: ['spec/**'],
+        }
+        assert.deepEqual(parseSettings(JSON.stringify(all), 'quick'), all)
     })
     it('refuses a file that is not a valid settings object', () => {
-        for (const text of ['not json', '[]', '{"depth":"huge"}', '{"protectedPaths":"src"}', '{"maxChangedLines":-1}', '{"mode":"x"}']) {
+        const bad = [
+            'not json',
+            '[]',
+            '{"depth":"huge"}',
+            '{"protectedPaths":"src"}',
+            '{"maxChangedLines":-1}',
+            '{"mode":"x"}',
+            '{"maxAutoPassImpact":"high"}',
+            '{"maxChangedLinesMedium":1.5}',
+            '{"testPaths":[]}',
+            '{"testPaths":[""]}',
+        ]
+        for (const text of bad) {
             assert.throws(() => parseSettings(text), /ai-review\.json/, text)
         }
     })

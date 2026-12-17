@@ -2,7 +2,7 @@
 import { autoPass, verdictLine } from './autopass.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { botApprovals, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem, ORG } from './membership.mjs'
@@ -167,6 +167,10 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
     return runJudges(ctx, values, guide)
 }
 
+// A repo's own risk guide can predate medium auto-pass and rate as medium a change that a revert
+// does not repair. With that guide, medium passes only when the repo sets it.
+const defaultAutoPassImpact = (guide) => (guide === 'default' ? 'medium' : 'low')
+
 async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement }) {
     // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
     // the reviewed head, no push came before either read.
@@ -193,12 +197,30 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
         openPreExisting: open.length - openImportant,
         ruleChanges,
         impact: judgement.impact,
+        maxAutoPassImpact: settings.maxAutoPassImpact ?? defaultAutoPassImpact(judgement.guide),
+        maxChangedLinesMedium: settings.maxChangedLinesMedium,
+        testPaths: settings.testPaths,
     })
 }
 
+// An earlier round, or another workflow, may have approved as the bot. Only a gate that passes in
+// this run may leave a bot approval. A dismissal that fails throws, so the check fails and does not
+// leave it in place.
+async function dismissBotApprovals(ctx, pr, reviews, message) {
+    for (const r of botApprovals(reviews)) {
+        try {
+            await ctx.github.dismissReview(pr.number, r.id, message)
+        } catch (err) {
+            throw new Error(`Could not dismiss the bot approval ${r.id} (${err.message}). A person must dismiss it.`)
+        }
+    }
+}
+
+const PERSON_APPROVED_DISMISSAL = 'A person approved the head commit, so the AI review did not run. Only that approval counts.'
+
 function enforceResult(approved, gate, body) {
     if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
-    if (gate.ok) return { pass: true, reasons: ['Passes without a person: low risk, no blocking findings.'], body }
+    if (gate.ok) return { pass: true, reasons: [`Passes without a person: ${gate.impact} impact, no blocking findings.`], body }
     const reason = `${verdictLine(gate, 'enforce')} A person must approve the head commit, then re-run this check.`
     return { pass: false, reasons: [reason], body }
 }
@@ -216,6 +238,22 @@ async function verdictRound(ctx, pr, settings, facts) {
     }
 }
 
+// The gate ran for minutes. If a person approved in that time, a bot approval would stay behind
+// their approval and count as the required one after theirs is dismissed. If the head moved, the
+// approval would be for code that the next run has not reviewed.
+async function recheckBeforeApproval(ctx, pr, permissionOf, gate) {
+    const commits = await ctx.github.pullCommits(pr.number)
+    const listedHead = commits.at(-1)?.sha
+    if (listedHead !== pr.head.sha) {
+        return { ok: false, rule: 4, reason: `The PR head is now ${listedHead}, not the reviewed ${pr.head.sha}.` }
+    }
+    const reviews = await ctx.github.listReviews(pr.number)
+    if (await hasHumanApproval(reviews, pr.head.sha, permissionOf)) {
+        return { ok: false, error: 'A person approved the head commit during the review, so only that approval counts.' }
+    }
+    return gate
+}
+
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
     const head = pr.head.sha
@@ -224,6 +262,9 @@ export async function runReview(ctx) {
     const permissionOf = (login) => ctx.github.permission(login)
     const approved = await hasHumanApproval(reviews, head, permissionOf)
     if (approved && (enforce || ctx.eventName === 'pull_request_review')) {
+        // The gate does not run, so no bot approval may stay: if the person's approval is dismissed
+        // later, the bot approval would count as the required approval while this check stays green.
+        if (enforce) await dismissBotApprovals(ctx, pr, reviews, PERSON_APPROVED_DISMISSAL)
         return decide({ approved, open: 0, ruleChanges: [], reviewed: true })
     }
     let fullText
@@ -305,15 +346,23 @@ export async function runReview(ctx) {
     }
     // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
-    const { judgement, gate } =
+    const verdict =
         enforce || ctx.judge
             ? await verdictRound(ctx, pr, settings, { fullText, rules, findersFailed, open, ruleChanges })
             : { judgement: null, gate: null }
+    const { judgement } = verdict
+    const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate) : verdict.gate
     const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
-    const { review } = buildReview({ ...reviewInput, risk })
+    // Only the pinned ruleset run approves: a repo's own caller runs code that the PR can change.
+    const approve = enforce && gate.ok
+    const { review } = buildReview({ ...reviewInput, risk, approve })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
-    const approvedNow = await hasHumanApproval(await ctx.github.listReviews(pr.number), head, permissionOf)
+    const reviewsNow = await ctx.github.listReviews(pr.number)
+    const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
+    if (enforce && !gate.ok) {
+        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(gate, 'enforce')}`)
+    }
     if (enforce) return enforceResult(approvedNow, gate, review.body)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

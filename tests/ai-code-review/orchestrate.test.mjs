@@ -33,14 +33,16 @@ function setup({
 } = {}) {
     const posted = []
     const prompts = []
+    const dismissed = []
     const github = {
+        dismissReview: async (pr, id, message) => dismissed.push([pr, id, message]),
         fileAt: async (path) => {
             const text = path === '.github/ai-review.json' ? settingsText : guideText
             if (text instanceof Error) throw text
             return text
         },
         pullFiles: async () => prFiles,
-        pullCommits: async () => prCommits,
+        pullCommits: async () => (typeof prCommits === 'function' ? prCommits() : prCommits),
         isPublicMember: async (_org, login) => members.includes(login),
         compareStatus: async () => status,
         permission: async (login) => (login === 'ann' ? 'write' : 'none'),
@@ -87,7 +89,7 @@ function setup({
         schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
-    return { ctx, posted, prompts }
+    return { ctx, posted, prompts, dismissed }
 }
 
 const countOf = (prompts, schemaPath) => prompts.filter((p) => p.schemaPath === schemaPath).length
@@ -436,6 +438,101 @@ describe('runReview in enforce mode', () => {
         assert.equal(countOf(s.prompts, 'judge.json'), 3)
         assert.equal(result.pass, true)
         assert.match(s.posted[0].body, /Passes without a person\./)
+        assert.equal(s.posted[0].event, 'APPROVE')
+        assert.deepEqual(s.dismissed, [])
+    })
+
+    const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: OLD, body: '' }
+
+    it('comments, does not approve, and dismisses earlier bot approvals when the gate fails', async () => {
+        const s = setup({ ...clean, members: [], reviews: [botApproval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, false)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.equal(s.dismissed.length, 1)
+        assert.equal(s.dismissed[0][1], 99)
+        assert.match(s.dismissed[0][2], /^The AI review no longer passes this PR\. Needs a person: rule 2\./)
+    })
+
+    it('fails the check when a bot approval cannot be dismissed', async () => {
+        const s = setup({ ...clean, members: [], reviews: [botApproval] })
+        const ctx = s.ctx('pull_request', 'synchronize', enforce)
+        ctx.github = { ...ctx.github, dismissReview: async () => Promise.reject(new Error('HTTP 403')) }
+        await assert.rejects(runReview(ctx), /Could not dismiss the bot approval 99 \(HTTP 403\)\. A person must dismiss it\./)
+    })
+
+    it('dismisses bot approvals when a person approved the head and the gate does not run', async () => {
+        const s = setup({ ...clean, reviews: [botApproval, approval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, true)
+        assert.equal(s.posted.length, 0)
+        assert.deepEqual(
+            s.dismissed.map(([, id]) => id),
+            [99],
+        )
+        assert.match(s.dismissed[0][2], /^A person approved the head commit, so the AI review did not run\./)
+    })
+
+    describe('with medium impact', () => {
+        const mediumJudge = () => ({ impact: 'medium', reach: ['shared code'], reasons: 'shared' })
+        const withTest = [
+            { filename: 'src/a.ts', additions: 1, deletions: 0 },
+            { filename: 'src/a.test.ts', additions: 5, deletions: 0 },
+        ]
+        const optIn = '{"maxAutoPassImpact":"medium"}'
+        const mediumPr = (ctx) => ({ ...ctx, event: { ...ctx.event, pull_request: { ...ctx.event.pull_request, changed_files: 2 } } })
+
+        it('passes by default, with no settings file', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.equal(s.posted[0].event, 'APPROVE')
+        })
+
+        it('needs a person with a repo risk guide and no setting', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, guideText: 'REPO GUIDE' })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is medium\./)
+        })
+
+        it('passes with a repo risk guide when the repo sets medium', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, guideText: 'REPO GUIDE', settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.equal(s.posted[0].event, 'APPROVE')
+        })
+
+        it('needs a person when the repo sets low', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: '{"maxAutoPassImpact":"low"}' })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is medium\./)
+        })
+
+        it('passes when the repo sets medium and the PR adds tests', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, prFiles: withTest, settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, true)
+            assert.match(result.reasons[0], /medium impact/)
+            assert.match(s.posted[0].body, /Passes without a person at medium impact\./)
+        })
+
+        it('needs a person when the PR adds no tests', async () => {
+            const s = setup({ ...clean, judge: mediumJudge, settingsText: optIn })
+            const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 9\. The judged impact is medium and the PR adds no test lines\./)
+        })
+
+        it('needs a person when one judge votes high', async () => {
+            let n = 0
+            const judge = () => (++n === 2 ? { impact: 'high', reach: ['data'], reasons: 'data' } : mediumJudge())
+            const s = setup({ ...clean, judge, prFiles: withTest, settingsText: optIn })
+            const result = await runReview(mediumPr(s.ctx('pull_request', 'opened', enforce)))
+            assert.equal(result.pass, false)
+            assert.match(result.reasons[0], /rule 8\. The judged impact is high\./)
+        })
     })
 
     it('fails a low-risk PR that changes a protected path, and says a person must approve', async () => {
@@ -449,6 +546,31 @@ describe('runReview in enforce mode', () => {
         const moved = [{ sha: OLD, author: { login: 'ann' }, committer: { login: 'ann' } }]
         const s = setup({ ...clean, prCommits: moved })
         const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
+    })
+
+    it('does not approve when a person approves the head while the gate runs', async () => {
+        let calls = 0
+        const s = setup({ ...clean, reviews: () => (calls++ === 0 ? [botApproval] : [botApproval, approval]) })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.match(s.posted[0].body, /A person approved the head commit during the review/)
+        assert.deepEqual(
+            s.dismissed.map(([, id]) => id),
+            [99],
+        )
+        assert.equal(result.pass, true)
+        assert.deepEqual(result.reasons, ['A person approved the head commit.'])
+    })
+
+    it('does not approve when the head moves after the gate passed', async () => {
+        let calls = 0
+        const commit = (sha) => [{ sha, author: { login: 'ann' }, committer: { login: 'ann' } }]
+        const s = setup({ ...clean, prCommits: () => commit(calls++ === 0 ? HEAD : OLD) })
+        const result = await runReview(s.ctx('pull_request', 'opened', enforce))
+        assert.equal(calls, 2)
+        assert.equal(s.posted[0].event, 'COMMENT')
         assert.equal(result.pass, false)
         assert.match(result.reasons[0], /rule 4\. The PR head is now 2+, not the reviewed 3+\./)
     })
@@ -519,6 +641,17 @@ describe('runReview in enforce mode', () => {
 })
 
 describe('runReview in observe mode with the judge', () => {
+    it('never approves and never dismisses, even when the gate would pass', async () => {
+        const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: OLD, body: '' }
+        const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }) })
+        await runReview(s.ctx('pull_request', 'opened', { judging: true }))
+        assert.match(s.posted[0].body, /Would pass without a person\./)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        const failing = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [], reviews: [botApproval] })
+        await runReview(failing.ctx('pull_request', 'synchronize', { judging: true }))
+        assert.deepEqual(failing.dismissed, [])
+    })
+
     it('reports what enforce mode would do and keeps the v5 result', async () => {
         const s = setup({ diffs: { [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) }, finder: () => ({ findings: [] }), members: [] })
         const result = await runReview(s.ctx('pull_request', 'opened', { judging: true }))

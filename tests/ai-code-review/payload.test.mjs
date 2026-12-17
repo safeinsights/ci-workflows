@@ -40,6 +40,13 @@ describe('buildReview', () => {
         assert.equal(review.event, 'COMMENT')
     })
 
+    it('approves only when asked, and keeps the approval when the inline comments move to the body', () => {
+        const { review } = buildReview(input({ approve: true }))
+        assert.equal(review.event, 'APPROVE')
+        assert.equal(withoutInline(review).event, 'APPROVE')
+        assert.equal(buildReview(input({ approve: false })).review.event, 'COMMENT')
+    })
+
     it('gives the evidence of findings outside the diff', () => {
         const { review } = buildReview(input({ findings: [{ ...nit, evidence: 'line one\nline two' }] }))
         assert.match(review.body, /`src\/a\.ts:99`: Typo\n  line one\n  line two\n/)
