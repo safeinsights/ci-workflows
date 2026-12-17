@@ -426,7 +426,8 @@ author and every commit are public members of `safeinsights`; the PR changes no 
 every finder run completed and no Important or Pre-existing finding is open; and no judge rates
 the risk `high` (see `maxAutoPassImpact` below). In all other cases the review is a comment, the
 check dismisses the bot's earlier approvals of the PR, and the check fails until a person with
-write access approves the head commit and re-runs it. Observe mode never approves and never
+write access approves the head commit and re-runs it. A check that passes on a person's approval
+also dismisses all bot approvals, so only that person's approval counts. Observe mode never approves and never
 dismisses. Forks and bots always need a person. Drafts get the full review, because a ruleset
 starts no run when a draft is marked ready; each push to a draft costs a review. A dismissed
 approval does not change a check that passed on it: re-run the check after you dismiss one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
@@ -466,9 +467,12 @@ Built-in protected paths: `.github/**`, `**/CODEOWNERS`, `**/CLAUDE.md`, `**/AGE
 
 To turn it on for a repo, in one change window:
 
-1. Turn on the org setting "Allow GitHub Actions to create and approve pull requests". Any workflow
-   in a PR branch can then approve as github-actions[bot] too; the required check in step 2 still
-   fails such a PR unless the gate passes or a person approves.
+1. Turn on "Allow GitHub Actions to create and approve pull requests" in that repo only (Settings >
+   Actions > General > Workflow permissions). Any workflow in a PR branch can then approve as
+   github-actions[bot] too; the required check in step 2 still fails such a PR unless the gate passes
+   or a person approves. If the org setting must be on to allow this, keep the repo setting off in
+   every repo that has no such ruleset: there, a bot approval from any workflow counts as the
+   required approval. A new repo copies the org setting, so turn it off in each new repo too.
 2. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
    default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
    release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.

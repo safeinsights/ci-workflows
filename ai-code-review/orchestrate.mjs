@@ -203,17 +203,20 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
     })
 }
 
-// An earlier round, or another workflow, may have approved as the bot. When the gate fails, that
-// approval must go. A dismissal that fails throws, so the check fails and does not leave it in place.
-async function dismissBotApprovals(ctx, pr, reviews, reason) {
+// An earlier round, or another workflow, may have approved as the bot. Only a gate that passes in
+// this run may leave a bot approval. A dismissal that fails throws, so the check fails and does not
+// leave it in place.
+async function dismissBotApprovals(ctx, pr, reviews, message) {
     for (const r of botApprovals(reviews)) {
         try {
-            await ctx.github.dismissReview(pr.number, r.id, `The AI review no longer passes this PR. ${reason}`)
+            await ctx.github.dismissReview(pr.number, r.id, message)
         } catch (err) {
             throw new Error(`Could not dismiss the bot approval ${r.id} (${err.message}). A person must dismiss it.`)
         }
     }
 }
+
+const PERSON_APPROVED_DISMISSAL = 'A person approved the head commit, so the AI review did not run. Only that approval counts.'
 
 function enforceResult(approved, gate, body) {
     if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
@@ -243,6 +246,9 @@ export async function runReview(ctx) {
     const permissionOf = (login) => ctx.github.permission(login)
     const approved = await hasHumanApproval(reviews, head, permissionOf)
     if (approved && (enforce || ctx.eventName === 'pull_request_review')) {
+        // The gate does not run, so no bot approval may stay: if the person's approval is dismissed
+        // later, the bot approval would count as the required approval while this check stays green.
+        if (enforce) await dismissBotApprovals(ctx, pr, reviews, PERSON_APPROVED_DISMISSAL)
         return decide({ approved, open: 0, ruleChanges: [], reviewed: true })
     }
     let fullText
@@ -336,7 +342,9 @@ export async function runReview(ctx) {
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const reviewsNow = await ctx.github.listReviews(pr.number)
     const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
-    if (enforce && !gate.ok) await dismissBotApprovals(ctx, pr, reviewsNow, verdictLine(gate, 'enforce'))
+    if (enforce && !gate.ok) {
+        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(gate, 'enforce')}`)
+    }
     if (enforce) return enforceResult(approvedNow, gate, review.body)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

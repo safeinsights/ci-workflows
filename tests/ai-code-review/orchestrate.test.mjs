@@ -461,6 +461,18 @@ describe('runReview in enforce mode', () => {
         await assert.rejects(runReview(ctx), /Could not dismiss the bot approval 99 \(HTTP 403\)\. A person must dismiss it\./)
     })
 
+    it('dismisses bot approvals when a person approved the head and the gate does not run', async () => {
+        const s = setup({ ...clean, reviews: [botApproval, approval] })
+        const result = await runReview(s.ctx('pull_request', 'synchronize', enforce))
+        assert.equal(result.pass, true)
+        assert.equal(s.posted.length, 0)
+        assert.deepEqual(
+            s.dismissed.map(([, id]) => id),
+            [99],
+        )
+        assert.match(s.dismissed[0][2], /^A person approved the head commit, so the AI review did not run\./)
+    })
+
     describe('with medium impact', () => {
         const mediumJudge = () => ({ impact: 'medium', reach: ['shared code'], reasons: 'shared' })
         const withTest = [

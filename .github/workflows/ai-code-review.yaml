@@ -58,16 +58,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          logins=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" | jq -s -r --arg head "$HEAD_SHA" '
-            add
-            | map(select(.user != null and .user.type != "Bot" and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")))
+          reviews=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100" | jq -s 'add')
+          logins=$(jq -r --arg head "$HEAD_SHA" '
+            map(select(.user != null and .user.type != "Bot" and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")))
             | group_by(.user.login) | map(last)
-            | map(select(.state == "APPROVED" and .commit_id == $head)) | .[].user.login')
+            | map(select(.state == "APPROVED" and .commit_id == $head)) | .[].user.login' <<< "$reviews")
           for login in $logins; do
             permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .permission || echo none)
             case "$permission" in
               admin|maintain|write)
                 echo "$login approved the head commit."
+                # The gate does not run, so no bot approval may stay: if the person's approval is
+                # dismissed later, the bot approval would count as the required approval while this
+                # check stays green. A failed dismissal fails the check.
+                if [ "$MODE" = enforce ]; then
+                  for id in $(jq -r '.[] | select(.user.login == "github-actions[bot]" and .state == "APPROVED") | .id' <<< "$reviews"); do
+                    gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews/$id/dismissals" -f event=DISMISS \
+                      -f message="A person approved the head commit, so the AI review did not run. Only that approval counts." >/dev/null \
+                      || { echo "::error::Could not dismiss the bot approval $id. A person must dismiss it."; exit 1; }
+                  done
+                fi
                 echo "approved=true" >> "$GITHUB_OUTPUT"
                 exit 0
                 ;;
