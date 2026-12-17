@@ -34,7 +34,8 @@ describe('buildReview', () => {
         assert.deepEqual(review.comments, [
             { path: 'src/a.ts', line: 5, side: 'RIGHT', body: '**Important**: Crash on null\n\na.b when a is null' },
         ])
-        assert.match(review.body, /^### AI code review \(round 1, standard\)\n\n1 important, 0 pre-existing, 1 nit\./)
+        assert.match(review.body, /^## AI review\n\n### Findings\n1 important, 0 pre-existing, 1 nit\. See the inline comments\./)
+        assert.match(review.body, /\n\n<sub>Round 1 · standard depth<\/sub>\n\n<!-- ai-code-review v5 /)
         assert.match(review.body, /Outside the diff:\n- \*\*Nit\*\* `src\/a\.ts:99`: Typo/)
         assert.equal(review.commit_id, HEAD)
         assert.equal(review.event, 'COMMENT')
@@ -84,8 +85,18 @@ describe('buildReview', () => {
         assert.match(review.body, /Still open from earlier rounds:\n- \*\*Pre-existing\*\* `src\/z\.ts:1`/)
     })
 
-    it('says no issues found', () => {
-        assert.match(buildReview(input({ findings: [] })).review.body, /No issues found\. 2 finder run\(s\)/)
+    it('says no problems found', () => {
+        assert.match(buildReview(input({ findings: [] })).review.body, /### Findings\nNo problems found\. 2 reviewers checked/)
+        assert.match(buildReview(input({ findings: [], finderRuns: 1 })).review.body, /No problems found\. 1 reviewer checked/)
+    })
+
+    it('puts the decision first, then the findings, the risk and the footer with the rule', () => {
+        const verdict = { title: 'a person must approve this PR', lines: ['**Why:** The judged impact is high.', '**Next step:** A reviewer approves.'], rule: 8 }
+        const { review } = buildReview(input({ findings: [], verdict, risk: '### Risk: high\nAll 3 judges rated this PR as high risk.' }))
+        assert.match(
+            review.body,
+            /^## AI review: a person must approve this PR\n\n\*\*Why:\*\* The judged impact is high\.\n\n\*\*Next step:\*\* A reviewer approves\.\n\n### Findings\nNo problems found\..*\n\n### Risk: high\nAll 3 judges.*\n\n<sub>Round 1 · standard depth · rule 8<\/sub>\n\n<!-- /,
+        )
     })
 
     it('says there was nothing new to review', () => {
@@ -105,7 +116,7 @@ describe('withoutInline', () => {
         const { review } = buildReview(input())
         const moved = withoutInline(review)
         assert.deepEqual(moved.comments, [])
-        assert.match(moved.body, /GitHub refused these as inline comments:\n- `src\/a\.ts:5` \*\*Important\*\*: Crash on null/)
+        assert.match(moved.body, /GitHub refused these as inline comments:\n- `src\/a\.ts:5` \*\*Important\*\*: Crash on null\n\n<sub>Round 1 /)
         assert.deepEqual(readMarker(moved.body), readMarker(review.body))
     })
 })

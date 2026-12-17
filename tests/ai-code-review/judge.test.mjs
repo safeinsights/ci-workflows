@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { combineVotes, MAX_REACH, MAX_REACH_TEXT, MAX_REASONS, riskLine, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
+import { combineVotes, MAX_REACH, MAX_REACH_TEXT, MAX_REASONS, riskSection, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
 
 const guide = { source: 'repo', text: 'GUIDE TEXT' }
 const values = { PR: 7, REPO: 'o/r', TITLE: 'T', DESCRIPTION: 'D', DIFF_PATH: '/tmp/full.diff', RULES: 'R' }
@@ -73,27 +73,50 @@ describe('runJudges', () => {
     })
 })
 
-describe('riskLine', () => {
+describe('riskSection', () => {
     it('states the impact, the votes and the guide', () => {
         const j = { impact: 'medium', guide: 'default', votes: ['low', 'medium', 'low'], reach: [], reasons: '' }
-        assert.equal(riskLine(j), 'Risk: medium (judges: low, medium, low; default guide).')
-        assert.equal(riskLine(skippedJudgement('Not judged: findings are open.')), 'Risk: not judged. Not judged: findings are open.')
+        assert.equal(
+            riskSection(j),
+            '### Risk: medium\nThe judges rated this PR low, medium, low. The highest rating counts. They used the default risk guide.',
+        )
+        assert.equal(riskSection(skippedJudgement('Not judged: findings are open.')), '### Risk: not judged\nNot judged: findings are open.')
     })
 
-    it('gives the reach and the reasons, on one line each', () => {
+    it('says when a judge gave no rating', () => {
+        const j = { impact: 'unknown', guide: 'unreadable', votes: ['low', 'low'], reach: [], reasons: '' }
+        assert.match(riskSection(j), /^### Risk: unknown\nOnly 2 of 3 judges gave a rating \(low, low\), so the risk is not known\. The repo's risk guide could not be read\.$/)
+        assert.match(riskSection({ ...j, votes: [] }), /No judge gave a rating\./)
+    })
+
+    it('gives the reach as a list and the reasons in a collapsed section, on one line each', () => {
         const j = { impact: 'low', guide: 'repo', votes: ['low', 'low', 'low'], reach: ['the settings\nscreen', 'nothing else'], reasons: 'Only a label.\nNo data.' }
         assert.equal(
-            riskLine(j),
-            'Risk: low (judges: low, low, low; repo guide).\nReach: the settings screen; nothing else.\nReasons: Only a label. No data.',
+            riskSection(j),
+            [
+                '### Risk: low',
+                "All 3 judges rated this PR as low risk. They used this repo's risk guide.",
+                '',
+                '**What a bug could affect**',
+                '- the settings screen',
+                '- nothing else',
+                '',
+                '<details><summary>Why the judges gave this rating</summary>',
+                '',
+                'Only a label. No data.',
+                '',
+                '</details>',
+            ].join('\n'),
         )
     })
 
     it('limits the length of the reach and the reasons', () => {
         const j = { impact: 'low', guide: 'repo', votes: ['low', 'low', 'low'], reach: Array(8).fill('x'.repeat(500)), reasons: 'y'.repeat(5000) }
-        const [, reach, reasons] = riskLine(j).split('\n')
-        assert.equal(reach.split('; ').length, MAX_REACH + 1)
-        assert.match(reach, /; 3 more\.$/)
-        assert.ok(reach.split('; ')[0].length <= 'Reach: '.length + MAX_REACH_TEXT)
-        assert.equal(reasons.length, 'Reasons: '.length + MAX_REASONS)
+        const lines = riskSection(j).split('\n')
+        const reach = lines.filter((l) => l.startsWith('- '))
+        assert.equal(reach.length, MAX_REACH + 1)
+        assert.equal(reach.at(-1), '- 3 more')
+        assert.ok(reach[0].length <= '- '.length + MAX_REACH_TEXT)
+        assert.equal(lines.find((l) => l.startsWith('y')).length, MAX_REASONS)
     })
 })

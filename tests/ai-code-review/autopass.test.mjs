@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { autoPass, changedPaths, verdictLine } from '../../ai-code-review/autopass.mjs'
+import { autoPass, changedPaths, verdictLine, verdictSummary } from '../../ai-code-review/autopass.mjs'
 import { parseSettings } from '../../ai-code-review/settings.mjs'
 
 const pull = { changed_files: 1, base: { ref: 'main', repo: { default_branch: 'main' } } }
@@ -104,6 +104,52 @@ describe('verdictLine', () => {
             'Needs a person: rule 8. The judged impact is high.',
         )
         assert.equal(verdictLine({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce'), 'Needs a person. The verdict is not available: HTTP 502')
+    })
+})
+
+describe('verdictSummary', () => {
+    const approval = 'a reviewer with write access approves the latest commit and re-runs this check.'
+
+    it('says that the PR is approved, with the risk', () => {
+        assert.deepEqual(verdictSummary({ ok: true, impact: 'low' }, 'enforce'), {
+            title: 'approved',
+            lines: ['No blocking problems found, and the risk is low. This PR does not need a review from a person.'],
+        })
+        assert.match(verdictSummary({ ok: true, impact: 'medium' }, 'enforce').lines[0], /the risk is medium and the PR adds tests\./)
+    })
+
+    it('gives the reason, the next step and the rule when a person must approve', () => {
+        const high = verdictSummary(autoPass({ ...facts, impact: 'high' }), 'enforce')
+        assert.deepEqual(high, {
+            title: 'a person must approve this PR',
+            lines: ['**Why:** The judged impact is high.', `**Next step:** A${approval.slice(1)}`],
+            rule: 8,
+        })
+    })
+
+    it('names what the author can do when a push can repair the rule', () => {
+        const findings = verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'enforce')
+        assert.equal(findings.lines[1], `**Next step:** Correct the findings and push, or ${approval}`)
+        const noTests = verdictSummary(autoPass({ ...facts, impact: 'medium', maxAutoPassImpact: 'medium', testPaths: ['**/*.test.*'] }), 'enforce')
+        assert.equal(noTests.lines[1], `**Next step:** Add tests and push, or ${approval}`)
+        // A finder that failed found nothing to correct.
+        assert.equal(verdictSummary(autoPass({ ...facts, findersFailed: 1 }), 'enforce').lines[1], `**Next step:** A${approval.slice(1)}`)
+    })
+
+    it('gives an error as the reason, with no rule', () => {
+        const s = verdictSummary({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce')
+        assert.equal(s.lines[0], '**Why:** The verdict is not available: HTTP 502')
+        assert.equal(s.rule, undefined)
+    })
+
+    it('says what enforce mode would do in observe mode, with no next step', () => {
+        const pass = verdictSummary({ ok: true, impact: 'low' }, 'observe')
+        assert.equal(pass.title, 'would be approved')
+        assert.match(pass.lines[1], /observe mode/)
+        const failed = verdictSummary({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'observe')
+        assert.equal(failed.title, 'would need a person')
+        assert.equal(failed.lines.length, 2)
+        assert.doesNotMatch(failed.lines.join(' '), /Next step/)
     })
 })
 

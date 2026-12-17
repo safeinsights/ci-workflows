@@ -6,7 +6,8 @@ export function changedPaths(files) {
     return files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]))
 }
 
-const fail = (rule, reason) => ({ ok: false, rule, reason })
+// fix: what the author can do, for the rules that a push can repair.
+const fail = (rule, reason, fix) => ({ ok: false, rule, reason, ...(fix ? { fix } : {}) })
 
 export function autoPass(facts) {
     const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
@@ -29,7 +30,7 @@ export function autoPass(facts) {
     // A failed finder reviewed nothing, so its empty list is no proof that the code has no problem.
     if (findersFailed) return fail(7, `${findersFailed} finder run(s) failed, so the review is not complete.`)
     if (openImportant || openPreExisting) {
-        return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`)
+        return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`, 'Correct the findings and push')
     }
     // Unknown is not a level, so it always fails here.
     const rank = LEVELS.indexOf(impact)
@@ -37,11 +38,31 @@ export function autoPass(facts) {
     if (impact === 'medium') {
         // A rename or a deletion alone adds no test.
         const tests = matchingPaths(files.filter((f) => (f.additions ?? 0) > 0).map((f) => f.filename), testPaths)
-        if (!tests.length) return fail(9, 'The judged impact is medium and the PR adds no test lines.')
+        if (!tests.length) return fail(9, 'The judged impact is medium and the PR adds no test lines.', 'Add tests and push')
     }
     return { ok: true, impact }
 }
 
+const OBSERVE_NOTE = 'This repo runs the review in observe mode: this is what enforce mode would do, and it does not change the result of this check.'
+
+// The top of the review body: the decision, the reason and the next step, for a person to read.
+export function verdictSummary(result, mode) {
+    const enforce = mode === 'enforce'
+    if (result.ok) {
+        const risk = result.impact === 'medium' ? 'the risk is medium and the PR adds tests' : 'the risk is low'
+        const found = `No blocking problems found, and ${risk}.`
+        return enforce
+            ? { title: 'approved', lines: [`${found} This PR does not need a review from a person.`] }
+            : { title: 'would be approved', lines: [`${found} This PR would not need a review from a person.`, OBSERVE_NOTE] }
+    }
+    const why = `**Why:** ${result.error ?? result.reason}`
+    if (!enforce) return { title: 'would need a person', lines: [why, OBSERVE_NOTE], rule: result.rule }
+    const approval = 'a reviewer with write access approves the latest commit and re-runs this check.'
+    const next = result.fix ? `${result.fix}, or ${approval}` : `A${approval.slice(1)}`
+    return { title: 'a person must approve this PR', lines: [why, `**Next step:** ${next}`], rule: result.rule }
+}
+
+// One line, for the check log and the dismissal message.
 export function verdictLine(result, mode) {
     if (result.ok) {
         const at = result.impact === 'medium' ? ' at medium impact' : ''

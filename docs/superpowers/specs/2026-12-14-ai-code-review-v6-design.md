@@ -61,8 +61,8 @@ The mode is `observe` only when the run has both signs of `workflow_call`: the `
 `MODE=enforce` or `MODE=observe`.
 
 In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
-The review body says what `enforce` would do: `Would pass without a person.` or
-`Needs a person: <reason>`.
+The review body says what `enforce` would do: its heading is `AI review: would be approved` or
+`AI review: would need a person`, with the reason.
 
 In `enforce` the workflow runs from its own `on: pull_request` trigger. A ruleset ignores `types`
 and starts the workflow only for `opened`, `synchronize` and `reopened`, so no run starts when a
@@ -135,9 +135,11 @@ A rule file that a root rule file imports with `@` is a rule file too. If a rule
 is in a symlinked folder, the file that the symlinks lead to and each symlink on the way are rule
 files too. This is also true when the PR deletes that file, so the rule file's link is dangling.
 
-The review body ends with the result: `Passes without a person.` or `Needs a person: rule 5,
-src/lib/permissions.ts.` It also gives the judged impact, the reach (at most 5 items) and the
-reasons (at most 800 characters), so that a person can audit each merge.
+The review body starts with the result (since v6.2.0): the heading `AI review: approved` or
+`AI review: a person must approve this PR`, then the reason and the next step. The findings come
+next, then the judged impact, the reach (at most 5 items, as a list) and the reasons (at most 800
+characters, in a collapsed section), so that a person can audit each merge. A small footer gives
+the round, the depth and the number of the rule that failed.
 
 ### Approval by a person
 
@@ -189,8 +191,8 @@ Output schema:
 
 Three judges run with `sol`. The impact is `low` only when all three return `low`. Otherwise it is
 the highest level that any judge returns. A judge that fails after one retry makes the impact
-`unknown`, which fails the gate. The review body gets one line, for example
-`Risk: low (3 of 3 judges, repo guide).`
+`unknown`, which fails the gate. The review body gets a `Risk` section, for example
+`All 3 judges rated this PR as low risk. They used this repo's risk guide.`
 
 ### Risk guide
 

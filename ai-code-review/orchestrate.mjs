@@ -1,10 +1,10 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { autoPass, verdictLine } from './autopass.mjs'
+import { autoPass, verdictLine, verdictSummary } from './autopass.mjs'
 import { filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { botApprovals, canWrite, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
-import { riskLine, runJudges, skippedJudgement } from './judge.mjs'
+import { riskSection, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem } from './membership.mjs'
 import { buildReview, openEntry, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
@@ -351,10 +351,11 @@ export async function runReview(ctx) {
             : { judgement: null, gate: null }
     const { judgement } = verdict
     const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate) : verdict.gate
-    const risk = judgement ? `${riskLine(judgement)}\n\n${verdictLine(gate, ctx.mode)}` : null
+    const summary = judgement ? verdictSummary(gate, ctx.mode) : null
+    const risk = judgement ? riskSection(judgement) : null
     // Only the pinned ruleset run approves: a repo's own caller runs code that the PR can change.
     const approve = enforce && gate.ok
-    const { review } = buildReview({ ...reviewInput, risk, approve })
+    const { review } = buildReview({ ...reviewInput, verdict: summary, risk, approve })
     await postReview(ctx, pr.number, review)
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const reviewsNow = await ctx.github.listReviews(pr.number)
