@@ -1,6 +1,6 @@
 // Read from the base commit, so a PR cannot change the settings that judge it.
 export const SETTINGS_PATH = '.github/ai-review.json'
-const KEYS = ['depth', 'protectedPaths', 'maxAutoPassImpact', 'testPaths']
+const KEYS = ['depth', 'protectedPaths', 'maxChangedLines', 'maxAutoPassImpact', 'testPaths']
 const DEPTH_NAMES = ['quick', 'standard', 'deep']
 const AUTO_PASS_IMPACTS = ['low', 'medium']
 
@@ -8,11 +8,13 @@ const AUTO_PASS_IMPACTS = ['low', 'medium']
 export const DEFAULT_TEST_PATHS = ['**/*.test.*', '**/*.spec.*', '**/*_test.*', '**/test_*.py', '**/tests/**', '**/test/**', '**/__tests__/**']
 
 const isGlobList = (v) => Array.isArray(v) && v.every((p) => typeof p === 'string' && p.trim())
+const isCount = (v) => Number.isInteger(v) && v >= 0
 
 export function parseSettings(text, fallbackDepth) {
     const defaults = {
         depth: fallbackDepth || 'standard',
         protectedPaths: [],
+        maxChangedLines: 1500,
         // Unset: the gate allows medium with the default risk guide and only low with a repo's own guide.
         maxAutoPassImpact: null,
         testPaths: DEFAULT_TEST_PATHS,
@@ -31,11 +33,13 @@ export function parseSettings(text, fallbackDepth) {
     if (!DEPTH_NAMES.includes(depth)) throw new Error(`${SETTINGS_PATH}: depth must be quick, standard or deep.`)
     const protectedPaths = raw.protectedPaths ?? []
     if (!isGlobList(protectedPaths)) throw new Error(`${SETTINGS_PATH}: protectedPaths must be a list of globs.`)
+    const maxChangedLines = raw.maxChangedLines ?? defaults.maxChangedLines
+    if (!isCount(maxChangedLines)) throw new Error(`${SETTINGS_PATH}: maxChangedLines must be a whole number, 0 or more.`)
     const maxAutoPassImpact = raw.maxAutoPassImpact ?? defaults.maxAutoPassImpact
     if (maxAutoPassImpact !== null && !AUTO_PASS_IMPACTS.includes(maxAutoPassImpact)) throw new Error(`${SETTINGS_PATH}: maxAutoPassImpact must be low or medium.`)
     const testPaths = raw.testPaths ?? defaults.testPaths
     if (!isGlobList(testPaths) || !testPaths.length) throw new Error(`${SETTINGS_PATH}: testPaths must be a non-empty list of globs.`)
-    return { depth, protectedPaths, maxAutoPassImpact, testPaths }
+    return { depth, protectedPaths, maxChangedLines, maxAutoPassImpact, testPaths }
 }
 
 // A failed read must not fall back to the defaults: the repo's own settings can be stricter.

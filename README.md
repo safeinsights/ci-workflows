@@ -423,7 +423,7 @@ default branch.
 When an org ruleset requires `ai-code-review.yaml`, GitHub runs it from this repo at the ruleset's
 commit, so a PR cannot change it. The check then passes and approves the PR (an `APPROVE` review by
 github-actions[bot]) only when all of these are true: the PR targets the default branch; the
-author, and the author and committer of every commit, have write access to the repo; the PR changes no protected path;
+author, and the author and committer of every commit, have write access to the repo; the PR changes no protected path; it changes at most `maxChangedLines` lines (default 1500);
 every finder run completed and no Important or Pre-existing finding is open; and no judge rates
 the risk `high` (see `maxAutoPassImpact` below). In all other cases the review is a comment, the
 check dismisses the bot's earlier approvals of the PR, and the check fails until a person with
@@ -439,11 +439,11 @@ approval does not change a check that passed on it: re-run the check after you d
 check):
 
 ```json
-{ "depth": "standard", "protectedPaths": ["src/database/migrations/**"] }
+{ "depth": "standard", "protectedPaths": ["src/database/migrations/**"], "maxChangedLines": 1500 }
 ```
 
-There is no limit on the number of changed lines. A file that still has `maxChangedLines` or
-`maxChangedLinesMedium` fails the check as an unknown key.
+`maxChangedLines` (additions plus deletions, default 1500) is the same for low and medium risk. A
+file that still has `maxChangedLinesMedium` fails the check as an unknown key.
 
 With the default risk guide, `maxAutoPassImpact` is `"medium"` by default: a PR at medium risk
 passes when no judge votes `high` and the PR adds lines to at least one file that matches

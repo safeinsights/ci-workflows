@@ -10,6 +10,7 @@ const facts = {
     membership: null,
     files: [{ filename: 'src/a.ts', additions: 3, deletions: 1 }],
     protectedPaths: ['src/lib/permissions.ts'],
+    maxChangedLines: 1500,
     openImportant: 0,
     openPreExisting: 0,
     ruleChanges: [],
@@ -40,8 +41,9 @@ describe('autoPass', () => {
             assert.equal(ruleOf({ protectedPaths, files: [{ filename, additions: 1, deletions: 0 }] }), 5, filename)
         }
     })
-    it('has no size limit', () => {
-        assert.deepEqual(autoPass({ ...facts, files: [{ filename: 'src/a.ts', additions: 30000, deletions: 10000 }] }), { ok: true, impact: 'low' })
+    it('rule 6: refuses a PR over the size limit', () => {
+        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 1000, deletions: 501 }] }), 6)
+        assert.equal(ruleOf({ files: [{ filename: 'src/a.ts', additions: 1000, deletions: 500 }] }), undefined)
     })
     it('rule 7: refuses open Important or Pre-existing findings', () => {
         assert.equal(ruleOf({ openImportant: 1 }), 7)
@@ -75,8 +77,8 @@ describe('autoPass', () => {
         it('rule 8: still refuses high and unknown', () => {
             for (const impact of ['high', 'unknown']) assert.equal(mediumRuleOf({ impact }), 8)
         })
-        it('has no size limit for a medium PR', () => {
-            const large = [{ filename: 'src/a.ts', additions: 30000, deletions: 0 }, medium.files[1]]
+        it('has no smaller size limit for a medium PR', () => {
+            const large = [{ filename: 'src/a.ts', additions: 1400, deletions: 0 }, medium.files[1]]
             assert.deepEqual(autoPass({ ...medium, files: large }), { ok: true, impact: 'medium' })
         })
         it('rule 9: refuses a medium PR that adds no test lines', () => {

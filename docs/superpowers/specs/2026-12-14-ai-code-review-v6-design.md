@@ -77,7 +77,8 @@ A repo puts its settings in `.github/ai-review.json`:
 
 ```json
 { "depth": "standard",
-  "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"] }
+  "protectedPaths": ["src/database/migrations/**", "src/lib/permissions.ts"],
+  "maxChangedLines": 1500 }
 ```
 
 The script reads the file from the PR's base commit through the API, so a PR cannot change the
@@ -115,8 +116,8 @@ must be a pass or a failure that the rules below give.
       3000).
    5. The PR changes no rule file, no built-in protected path, and no path in `protectedPaths`.
       Renamed files count with their old path too.
-   6. Removed in v6.2.0 (the limit on changed lines). The other numbers stay, because posted
-      reviews cite them.
+   6. The PR changes at most `maxChangedLines` lines (additions plus deletions). The default is
+      1500 since v6.2.0 (before: 400), and medium risk has no smaller limit of its own.
    7. Every finder run completed, and 0 open Important and 0 open Pre-existing findings. A failed
       finder reviewed nothing, so its empty list is no proof. A finding on a file that the PR
       deletes counts.
@@ -214,7 +215,7 @@ public. An outside collaborator with write access passes too:
 - Author: `GET /repos/{repo}/collaborators/{login}/permission` returns `write`, `maintain` or `admin`.
 - Commits: for each commit, the GitHub accounts of the author and the committer must both have write
   access. A commit with no linked account fails. The committer `web-flow` is allowed (GitHub's web
-  interface); the author of such a commit must still be a member.
+  interface); the author of such a commit must still have write access.
 - A request that fails (network, rate limit, a status other than 200 or 404) counts as "no write
   access".
 - A PR with 250 or more commits fails: the API lists at most 250.

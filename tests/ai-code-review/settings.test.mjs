@@ -5,6 +5,7 @@ import { DEFAULT_TEST_PATHS, loadSettings, parseSettings, SETTINGS_PATH } from '
 const DEFAULTS = {
     depth: 'standard',
     protectedPaths: [],
+    maxChangedLines: 1500,
     maxAutoPassImpact: null,
     testPaths: DEFAULT_TEST_PATHS,
 }
@@ -21,6 +22,7 @@ describe('parseSettings', () => {
         const all = {
             depth: 'deep',
             protectedPaths: ['src/x/**'],
+            maxChangedLines: 50,
             maxAutoPassImpact: 'low',
             testPaths: ['spec/**'],
         }
@@ -32,10 +34,10 @@ describe('parseSettings', () => {
             '[]',
             '{"depth":"huge"}',
             '{"protectedPaths":"src"}',
-            // The size limits were removed, so their keys are unknown now.
-            '{"maxChangedLines":400}',
+            '{"maxChangedLines":-1}',
             '{"mode":"x"}',
             '{"maxAutoPassImpact":"high"}',
+            // The medium size limit was removed, so its key is unknown now.
             '{"maxChangedLinesMedium":200}',
             '{"testPaths":[]}',
             '{"testPaths":[""]}',

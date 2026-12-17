@@ -9,7 +9,8 @@ export function changedPaths(files) {
 const fail = (rule, reason) => ({ ok: false, rule, reason })
 
 export function autoPass(facts) {
-    const { pull, membership, files, protectedPaths, findersFailed, openImportant, openPreExisting, ruleChanges, impact } = facts
+    const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
+        facts
     // The fallbacks are the strictest values, for a caller that leaves the settings out.
     const { maxAutoPassImpact = 'low', testPaths = [] } = facts
     if (pull.base.ref !== pull.base.repo.default_branch) return fail(1, 'The PR does not target the default branch.')
@@ -22,7 +23,9 @@ export function autoPass(facts) {
     const hits = protectedHits(changedPaths(files), protectedPaths)
     if (hits.length) return fail(5, `The PR changes protected paths: ${hits.join(', ')}.`)
     if (ruleChanges.length) return fail(5, `The PR changes review rule files: ${ruleChanges.join(', ')}.`)
-    // No rule 6: the size limit was removed. The other rule numbers stay, because posted reviews cite them.
+    // A bound that no model decides: it limits what a PR that steers the finders or the judges can reach.
+    const lines = files.reduce((n, f) => n + (f.additions ?? 0) + (f.deletions ?? 0), 0)
+    if (lines > maxChangedLines) return fail(6, `The PR changes ${lines} lines; the limit is ${maxChangedLines}.`)
     // A failed finder reviewed nothing, so its empty list is no proof that the code has no problem.
     if (findersFailed) return fail(7, `${findersFailed} finder run(s) failed, so the review is not complete.`)
     if (openImportant || openPreExisting) {
