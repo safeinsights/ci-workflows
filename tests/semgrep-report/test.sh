@@ -56,3 +56,22 @@ if [ "$(sed -n 's/^gating=//p' "$tmp/output")" != 0 ] || ! grep -q 'no findings'
     exit 1
 fi
 echo "ok: clean scan"
+
+# Both shapes of a Semgrep error: a plain type, and a [type, spans] pair.
+cat >"$tmp/errors.json" <<'EOF'
+{"results": [], "errors": [
+    {"level": "warn", "type": "Syntax error", "message": "Syntax error at line src/a.test.ts:1:\n `import {", "path": "src/a.test.ts"},
+    {"level": "warn", "type": ["PartialParsing", [{"path": "ci.yml"}]], "message": "Syntax error at line ci.yml:193:\n When parsing", "path": "ci.yml"}
+]}
+EOF
+run ERROR "$tmp/errors.json"
+if ! grep -qx 'warn Syntax error: Syntax error at line src/a.test.ts:1:' "$tmp/annotations" ||
+    ! grep -qx 'warn PartialParsing: Syntax error at line ci.yml:193:' "$tmp/annotations"; then
+    echo "FAIL: the job log must list each Semgrep error on one line"
+    exit 1
+fi
+if ! grep -q 'Semgrep reported 2 non-fatal errors' "$tmp/report.md"; then
+    echo "FAIL: the report must count the Semgrep errors"
+    exit 1
+fi
+echo "ok: errors listed in the log"
