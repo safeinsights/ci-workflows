@@ -11,16 +11,38 @@ const DECIDING = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 const WRITE = new Set(['admin', 'maintain', 'write'])
 export const canWrite = (permission) => WRITE.has(permission)
 
-export async function hasHumanApproval(reviews, headSha, permissionOf) {
+// The last deciding review of each person, oldest first.
+function latestDeciding(reviews) {
     const latest = new Map()
     for (const review of reviews) {
         if (!review.user || review.user.type === 'Bot' || !DECIDING.has(review.state)) continue
+        // Delete first, so the Map order is the order of each person's last deciding review.
+        latest.delete(review.user.login)
         latest.set(review.user.login, review)
     }
-    for (const r of latest.values()) {
+    return [...latest.values()]
+}
+
+export async function hasHumanApproval(reviews, headSha, permissionOf) {
+    for (const r of latestDeciding(reviews)) {
         if (r.state === 'APPROVED' && r.commit_id === headSha && WRITE.has(await permissionOf(r.user.login))) return true
     }
     return false
+}
+
+// The approvals of earlier commits by people with write access that are still each person's last
+// deciding review, newest first. The caller checks that the commit is an ancestor of the head.
+export async function earlierApprovals(reviews, headSha, permissionOf) {
+    const approvals = latestDeciding(reviews).filter((r) => r.state === 'APPROVED' && r.commit_id && r.commit_id !== headSha)
+    const out = []
+    for (const r of approvals.reverse()) {
+        if (WRITE.has(await permissionOf(r.user.login))) out.push({ login: r.user.login, sha: r.commit_id })
+    }
+    return out
+}
+
+export async function approvalStands(reviews, headSha, permissionOf, { login, sha }) {
+    return (await earlierApprovals(reviews, headSha, permissionOf)).some((a) => a.login === login && a.sha === sha)
 }
 
 // Any workflow in the repo posts as this bot, so these can include approvals that the gate never gave.

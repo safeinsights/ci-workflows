@@ -1,10 +1,10 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { autoPass, verdictLine, verdictSummary } from './autopass.mjs'
-import { filterDiffText, parseDiff } from './diff.mjs'
+import { autoPass, nextStepLine, verdictLine, verdictSummary } from './autopass.mjs'
+import { changeSignatures, diffFiles, filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { botApprovals, canWrite, decide, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { approvalStands, botApprovals, canWrite, decide, earlierApprovals, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
-import { riskSection, runJudges, skippedJudgement } from './judge.mjs'
+import { judgeScope, riskSection, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem } from './membership.mjs'
 import { buildReview, openEntry, withoutInline } from './payload.mjs'
 import { fill, finderFocus } from './prompt.mjs'
@@ -54,6 +54,46 @@ async function roundDiffText(ctx, previous, headSha, fullText) {
         ctx.log(`Could not get the diff since ${previous.head} (${err.message}). Reviewing the full diff.`)
         return full
     }
+}
+
+// An approval of an earlier commit counts for the code up to that commit. Then this round reviews only
+// the changes since it, so a small push after an approval (a test that the reviewer asked for) does
+// not need the reviewer again. The commit must still be an ancestor of the head: after a rebase or a
+// force-push, the approved code is gone.
+// Tries the approvals newest first, and uses the first whose commit is still in the history; ignored
+// names the newest one that did not count, so the review can say why.
+async function approvalBase(ctx, pr, reviews, head, permissionOf) {
+    let ignored
+    for (const found of await earlierApprovals(reviews, head, permissionOf)) {
+        try {
+            const status = await ctx.github.compareStatus(found.sha, head)
+            if (status !== 'ahead') {
+                ignored ??= { ...found, why: 'that commit is no longer in the history of the PR, for example after a rebase or a force-push.' }
+                continue
+            }
+            const [text, approvedText] = await Promise.all([ctx.github.diff(found.sha, head), ctx.github.diff(pr.base.sha, found.sha)])
+            return { since: found, text, approvedText, ...(ignored ? { ignored } : {}) }
+        } catch (err) {
+            ignored ??= { ...found, why: `the changes since that commit could not be read (${err.message}).` }
+        }
+    }
+    return ignored ? { ignored } : {}
+}
+
+// The diff of the paths whose change by the PR differs between the approved commit and the head. A path that only
+// a merge of the base branch changed has the same PR change at both, so the approval covers it. A
+// deletion, a revert to the base text, or a file the PR adds and then deletes changes the PR change,
+// so it is reviewed: an added line alone does not show these. The text is the diff since the approval
+// for those paths. A path that is the same at both commits but whose PR change still differs (a merge
+// conflict resolved to the PR's version undoes a base change) gets its block of the full PR diff.
+function changedSinceApproval(rawText, approvedText, fullText) {
+    const raw = parseDiff(rawText)
+    const before = changeSignatures(approvedText)
+    const after = changeSignatures(fullText)
+    const differs = (path) => before.get(path) !== after.get(path)
+    const since = new Set([...raw.keys()].filter(differs))
+    const undone = new Set([...after.keys()].filter((path) => !raw.has(path) && differs(path)))
+    return filterDiffText(rawText, since) + filterDiffText(fullText, undone)
 }
 
 // The line of the first confirming verdict that gives one; verifiers find moved code from the evidence.
@@ -150,18 +190,20 @@ async function postReview(ctx, pr, review) {
 }
 
 // The judge is skipped when approval is impossible anyway, to save the model calls.
-async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
+async function judgeRound(ctx, pr, { judgeText, since, rules, open, ruleChanges }) {
     if (open.length || ruleChanges.length) {
         return skippedJudgement('Not judged: findings or rule-file changes block approval.')
     }
+    if (since?.empty) return skippedJudgement('Not judged: the only changes since the approval come from merges of the base branch.', 'low')
     const guide = await loadGuide(ctx.github, pr.base.sha)
-    const diffPath = await ctx.writeTemp('full.diff', fullText)
+    const diffPath = await ctx.writeTemp(since ? 'since-approval.diff' : 'full.diff', judgeText)
     const values = {
         PR: pr.number,
         REPO: ctx.repo,
         TITLE: pr.title ?? '',
         DESCRIPTION: pr.body ?? '',
         DIFF_PATH: diffPath,
+        SCOPE: judgeScope(diffPath, since),
         RULES: renderRules(rules),
     }
     return runJudges(ctx, values, guide)
@@ -171,10 +213,12 @@ async function judgeRound(ctx, pr, { fullText, rules, open, ruleChanges }) {
 // does not repair. With that guide, medium passes only when the repo sets it.
 const defaultAutoPassImpact = (guide) => (guide === 'default' ? 'medium' : 'low')
 
-async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement }) {
+async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement, since, judgeText }) {
     // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
-    // the reviewed head, no push came before either read.
-    const files = await ctx.github.pullFiles(pr.number)
+    // the reviewed head, no push came before either read. After an earlier approval, the path and
+    // size rules apply to the changes since it; the commit rules still apply to every commit.
+    const files = since ? diffFiles(judgeText) : await ctx.github.pullFiles(pr.number)
+    const pull = since ? { ...pr, changed_files: files.length } : pr
     const commits = await ctx.github.pullCommits(pr.number)
     const listedHead = commits.at(-1)?.sha
     if (listedHead !== pr.head.sha) {
@@ -187,7 +231,7 @@ async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, 
     })
     const openImportant = importantCount(open)
     return autoPass({
-        pull: pr,
+        pull,
         membership,
         files,
         protectedPaths: settings.protectedPaths,
@@ -217,10 +261,13 @@ async function dismissBotApprovals(ctx, pr, reviews, message) {
 
 const PERSON_APPROVED_DISMISSAL = 'A person approved the head commit, so the AI review did not run. Only that approval counts.'
 
-function enforceResult(approved, gate, body) {
+function enforceResult(approved, gate, body, since) {
     if (approved) return { pass: true, reasons: ['A person approved the head commit.'], body }
-    if (gate.ok) return { pass: true, reasons: [`Passes without a person: ${gate.impact} impact, no blocking findings.`], body }
-    const reason = `${verdictLine(gate, 'enforce')} A person must approve the head commit, then re-run this check.`
+    if (gate.ok) {
+        if (since) return { pass: true, reasons: [`${verdictLine(gate, 'enforce', { since })} No blocking findings.`], body }
+        return { pass: true, reasons: [`Passes without a person: ${gate.impact} impact, no blocking findings.`], body }
+    }
+    const reason = `${verdictLine(gate, 'enforce', { since })} ${nextStepLine(gate)}`
     return { pass: false, reasons: [reason], body }
 }
 
@@ -240,7 +287,8 @@ async function verdictRound(ctx, pr, settings, facts) {
 // The gate ran for minutes. If a person approved in that time, a bot approval would stay behind
 // their approval and count as the required one after theirs is dismissed. If the head moved, the
 // approval would be for code that the next run has not reviewed.
-async function recheckBeforeApproval(ctx, pr, permissionOf, gate) {
+// The earlier approval must also still stand: its author can request changes while the review runs.
+async function recheckBeforeApproval(ctx, pr, permissionOf, gate, since) {
     const commits = await ctx.github.pullCommits(pr.number)
     const listedHead = commits.at(-1)?.sha
     if (listedHead !== pr.head.sha) {
@@ -250,8 +298,11 @@ async function recheckBeforeApproval(ctx, pr, permissionOf, gate) {
     if (await hasHumanApproval(reviews, pr.head.sha, permissionOf)) {
         return { ok: false, error: 'A person approved the head commit during the review, so only that approval counts.' }
     }
+    if (since && !(await approvalStands(reviews, pr.head.sha, permissionOf, since))) return approvalChanged(since)
     return gate
 }
+
+const approvalChanged = (since) => ({ ok: false, error: `${since.login}'s approval of commit ${since.sha.slice(0, 7)} changed during the review.` })
 
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
@@ -274,8 +325,8 @@ export async function runReview(ctx) {
     }
     const full = parseDiff(fullText)
     const changedFiles = [...full.keys()]
-    const rules = collectRules(changedFiles, ctx.readRepoFile)
-    const ruleChanges = changedRuleFiles(changedFiles, rules, ctx.readRepoFile.resolvePath)
+    let rules = collectRules(changedFiles, ctx.readRepoFile)
+    let ruleChanges = changedRuleFiles(changedFiles, rules, ctx.readRepoFile.resolvePath)
     const prior = latestMarker(reviews)
 
     if (ctx.eventName === 'pull_request_review') {
@@ -291,10 +342,24 @@ export async function runReview(ctx) {
     // avoid posting the same comment twice.
     const previous = enforce ? null : continued
     const round = continued ? continued.round + 1 : 1
-    const { text: rawText, incremental } = await roundDiffText(ctx, previous, head, fullText)
-    const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
-    const roundText = filterDiffText(rawText, keep)
+    // Only the pinned enforce run approves, so only it reviews from an earlier approval.
+    const base = enforce ? await approvalBase(ctx, pr, reviews, head, permissionOf) : {}
+    if (base.ignored) ctx.log(`${base.ignored.login}'s approval of ${base.ignored.sha} does not count: ${base.ignored.why}`)
+    const { text: rawText, incremental } = base.since ? { text: base.text, incremental: true } : await roundDiffText(ctx, previous, head, fullText)
+    const split = splitRoundLines(parseDiff(rawText), full)
+    const { prAdded } = split
+    // Since an approval, every line of a reviewed file counts: a line put back to its base text is not
+    // an added line of the PR diff, but it is the change to review.
+    const baseAdded = base.since ? new Map() : split.baseAdded
+    const roundText = base.since ? changedSinceApproval(rawText, base.approvedText, fullText) : filterDiffText(rawText, split.keep)
     const roundDiff = parseDiff(roundText)
+    const since = base.since ? { ...base.since, empty: roundDiff.size === 0 } : null
+    if (since) {
+        // The rule files that govern the changes since the approval; the approved code had its review.
+        const scope = [...roundDiff.keys()]
+        rules = collectRules(scope, ctx.readRepoFile)
+        ruleChanges = changedRuleFiles(scope, rules, ctx.readRepoFile.resolvePath)
+    }
     const notes = []
     let findings = []
     // Every open finding is rechecked in every round: it costs only verifier calls, and an open
@@ -345,14 +410,15 @@ export async function runReview(ctx) {
     }
     // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
+    const judgeText = since ? roundText : fullText
     const verdict =
         enforce || ctx.judge
-            ? await verdictRound(ctx, pr, settings, { fullText, rules, findersFailed, open, ruleChanges })
+            ? await verdictRound(ctx, pr, settings, { judgeText, since, rules, findersFailed, open, ruleChanges })
             : { judgement: null, gate: null }
     const { judgement } = verdict
-    const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate) : verdict.gate
-    const summary = judgement ? verdictSummary(gate, ctx.mode) : null
-    const risk = judgement ? riskSection(judgement) : null
+    const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate, since) : verdict.gate
+    const summary = judgement ? verdictSummary(gate, ctx.mode, { head, since, ignored: base.ignored }) : null
+    const risk = judgement ? riskSection(judgement, since ? 'the changes since the approval' : 'this PR') : null
     // Only the pinned ruleset run approves: a repo's own caller runs code that the PR can change.
     const approve = enforce && gate.ok
     const { review } = buildReview({ ...reviewInput, verdict: summary, risk, approve })
@@ -360,9 +426,11 @@ export async function runReview(ctx) {
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const reviewsNow = await ctx.github.listReviews(pr.number)
     const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
-    if (enforce && !gate.ok) {
-        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(gate, 'enforce')}`)
+    // The approval that the bot built on can be withdrawn between the last check and the post.
+    const final = approve && since && !approvedNow && !(await approvalStands(reviewsNow, head, permissionOf, since)) ? approvalChanged(since) : gate
+    if (enforce && !final.ok) {
+        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(final, 'enforce', { since })}`)
     }
-    if (enforce) return enforceResult(approvedNow, gate, review.body)
+    if (enforce) return enforceResult(approvedNow, final, review.body, since)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

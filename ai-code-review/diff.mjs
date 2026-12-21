@@ -2,14 +2,31 @@
 
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
-// git C-quotes paths with unusual characters; JSON.parse reads the common escapes.
-function unquote(path) {
-    if (!path.startsWith('"')) return path
-    try {
-        return JSON.parse(path)
-    } catch {
-        return path.slice(1, -1)
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+
+// git C-quotes paths with unusual characters: a non-ASCII name is octal escapes of its UTF-8 bytes,
+// so the protected-path rules must see the decoded name.
+export function unquote(path) {
+    if (!path.startsWith('"') || !path.endsWith('"') || path.length < 2) return path
+    const bytes = []
+    const body = path.slice(1, -1)
+    for (let i = 0; i < body.length; i++) {
+        const c = body[i]
+        if (c !== '\\') {
+            bytes.push(...new TextEncoder().encode(c))
+            continue
+        }
+        const octal = /^[0-7]{3}/.exec(body.slice(i + 1))
+        if (octal) {
+            bytes.push(parseInt(octal[0], 8))
+            i += 3
+        } else if (body[i + 1] in ESCAPES) {
+            bytes.push(ESCAPES[body[++i]])
+        } else {
+            bytes.push(92)
+        }
     }
+    return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
 function stripSide(path, side) {
@@ -17,7 +34,13 @@ function stripSide(path, side) {
     return p.startsWith(side) ? p.slice(side.length) : p
 }
 
+// The new path of a diff --git line; a block with no --- and +++ lines (a rename, a mode change or a
+// binary file) has no other source for it.
 function headerPath(line) {
+    if (line.endsWith('"')) {
+        const q = line.lastIndexOf(' "b/')
+        return q === -1 ? null : stripSide(line.slice(q + 1), 'b/')
+    }
     const i = line.lastIndexOf(' b/')
     return i === -1 ? null : line.slice(i + 3)
 }
@@ -83,10 +106,51 @@ export function addedLines(files) {
     return new Map([...files].map(([path, f]) => [path, f.added]))
 }
 
+// Only after \n: with the m flag, ^ also matches after \r, U+2028 and U+2029 inside a line.
+const blocks = (text) => text.split(/(?<=\n)(?=diff --git )/).filter((block) => block.startsWith('diff --git '))
+
+// The files of a diff in the shape of the PR files API, for the gate rules. A rename counts under its
+// new path; its old path is listed with no lines, so a protected path that it leaves is still seen.
+export function diffFiles(text) {
+    const files = []
+    for (const block of blocks(text)) {
+        // parseDiff opens the new path (from the diff --git line) before the old path of a rename.
+        const [filename, previous] = parseDiff(block).keys()
+        if (!filename) continue
+        let additions = 0
+        let deletions = 0
+        // The --- and +++ header lines come before the first hunk.
+        const first = block.indexOf('\n@@ ')
+        for (const line of first === -1 ? [] : block.slice(first + 1).split('\n')) {
+            if (line.startsWith('+')) additions++
+            else if (line.startsWith('-')) deletions++
+        }
+        files.push({ filename, additions, deletions, ...(previous ? { previous_filename: previous } : {}) })
+    }
+    return files
+}
+
+// What the diff does to each path, without line numbers: the header lines, and the hunk lines in order.
+// A merge of the base branch that only moves a change keeps its signature. The context lines stay,
+// so a commit that moves a changed line changes it. The index line is kept only for a binary file,
+// whose content shows nowhere else.
+export function changeSignatures(text) {
+    const out = new Map()
+    for (const block of blocks(text)) {
+        const lines = block.split('\n')
+        const binary = lines.some((l) => l.startsWith('Binary files ') || l === 'GIT binary patch')
+        const first = lines.findIndex((l) => l.startsWith('@@ '))
+        const header = (first === -1 ? lines : lines.slice(0, first)).filter((l) => l && (binary || !l.startsWith('index ')))
+        // A hunk header becomes @@, so that two hunks do not join into one.
+        const body = first === -1 ? [] : lines.slice(first).map((l) => (l.startsWith('@@ ') ? '@@' : l))
+        const signature = [...header, ...body].join('\n')
+        for (const path of parseDiff(block).keys()) out.set(path, (out.get(path) ?? '') + signature)
+    }
+    return out
+}
+
 export function filterDiffText(text, keep) {
-    return text
-        // Only after \n: with the m flag, ^ also matches after \r, U+2028 and U+2029 inside a line.
-        .split(/(?<=\n)(?=diff --git )/)
-        .filter((block) => block.startsWith('diff --git ') && [...parseDiff(block).keys()].some((p) => keep.has(p)))
+    return blocks(text)
+        .filter((block) => [...parseDiff(block).keys()].some((p) => keep.has(p)))
         .join('')
 }

@@ -61,8 +61,8 @@ The mode is `observe` only when the run has both signs of `workflow_call`: the `
 `MODE=enforce` or `MODE=observe`.
 
 In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
-The review body says what `enforce` would do: its heading is `AI review: would be approved` or
-`AI review: would need a person`, with the reason.
+The review body says what `enforce` would do: its heading is `AI review: would be approved`,
+`AI review: would need changes` or `AI review: would need a person`, with the reason.
 
 In `enforce` the workflow runs from its own `on: pull_request` trigger. A ruleset ignores `types`
 and starts the workflow only for `opened`, `synchronize` and `reopened`, so no run starts when a
@@ -135,7 +135,9 @@ A rule file that a root rule file imports with `@` is a rule file too. If a rule
 is in a symlinked folder, the file that the symlinks lead to and each symlink on the way are rule
 files too. This is also true when the PR deletes that file, so the rule file's link is dangling.
 
-The review body starts with the result (since v6.2.0): the heading `AI review: approved` or
+The review body starts with the result (since v6.2.0): the heading `AI review: approved`,
+`AI review: changes needed` (open findings, or a medium-risk PR with no tests: the author fixes
+them and pushes, and a person's approval is the way around a wrong finding) or
 `AI review: a person must approve this PR`, then the reason and the next step. The findings come
 next, then the judged impact, the reach (at most 5 items, as a list) and the reasons (at most 800
 characters, in a collapsed section), so that a person can audit each merge. A small footer gives
@@ -201,8 +203,17 @@ The prompt contains a risk guide that defines the three levels. The default guid
 - `low`: a bug stays inside one screen or one internal tool, does not write stored data or study
   state, does not read or change permissions, authentication, secrets or research data, and is easy
   to see and revert.
-- `medium`: a bug can reach shared code paths, many users, or data that a revert does not repair.
-- `high`: a bug can expose data, grant access, corrupt stored data, or stop the service.
+- `medium`: a bug can reach shared code paths or many users, but people see it fast and a revert
+  repairs it fully. A database migration is medium when it loses or rewrites no stored data and the
+  code before the PR still works with the new schema (for example, it adds a table or a nullable
+  column).
+- `high`: a bug can expose data, grant access, change permissions, authentication or secrets, have
+  an effect outside the system, stop the service, or have any other effect that a revert does not
+  repair. A migration is high when it loses or rewrites stored data in a way that cannot be
+  restored, or when the code before the PR cannot run on the new schema. Down migrations do not run
+  in production, so they do not count as a repair.
+
+The exact text is `DEFAULT_GUIDE` in `ai-code-review/guide.mjs`.
 
 A repo replaces the default with `.github/ai-review-risk.md`, read from the base commit. The file is
 free text. If it does not exist (404), the default applies. If the read fails for another reason,

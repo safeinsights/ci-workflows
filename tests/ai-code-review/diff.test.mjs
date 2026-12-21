@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { addedLines, filterDiffText, parseDiff } from '../../ai-code-review/diff.mjs'
+import { addedLines, changeSignatures, diffFiles, filterDiffText, parseDiff, unquote } from '../../ai-code-review/diff.mjs'
 
 const MODIFY = [
     'diff --git a/src/a.ts b/src/a.ts',
@@ -81,6 +81,56 @@ describe('parseDiff', () => {
 describe('addedLines', () => {
     it('maps each path to its added lines', () => {
         assert.deepEqual([...addedLines(parseDiff(NEW_FILE)).get('b.ts')], [1, 2])
+    })
+})
+
+describe('diffFiles', () => {
+    it('counts the added and removed lines of each file, and gives a rename its old path', () => {
+        assert.deepEqual(diffFiles(MODIFY + DELETE + RENAME + NEW_FILE), [
+            // The line that looks like a header is inside a hunk, so it is a removed line.
+            { filename: 'src/a.ts', additions: 3, deletions: 2 },
+            { filename: 'docs/REVIEW.md', additions: 0, deletions: 2 },
+            { filename: 'new/notes.md', additions: 0, deletions: 0, previous_filename: 'old/REVIEW.md' },
+            { filename: 'b.ts', additions: 2, deletions: 0 },
+        ])
+        assert.deepEqual(diffFiles(''), [])
+    })
+})
+
+describe('unquote', () => {
+    it('decodes the octal escapes of UTF-8 bytes and the C escapes', () => {
+        assert.equal(unquote('"src/caf\\303\\251.ts"'), 'src/café.ts')
+        assert.equal(unquote('"a\\tb\\"c\\\\d"'), 'a\tb"c\\d')
+        assert.equal(unquote('plain.ts'), 'plain.ts')
+    })
+
+    it('gives the decoded paths of a quoted diff, also with no --- and +++ lines', () => {
+        const quoted = ['diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251.ts"', 'old mode 100644', 'new mode 100755', ''].join('\n')
+        assert.deepEqual([...parseDiff(quoted).keys()], ['café.ts'])
+        assert.deepEqual(diffFiles(quoted), [{ filename: 'café.ts', additions: 0, deletions: 0 }])
+    })
+})
+
+describe('changeSignatures', () => {
+    const at = (start, lines) => ['diff --git a/a.ts b/a.ts', 'index 1111111..2222222 100644', '--- a/a.ts', '+++ b/a.ts', `@@ -${start} @@`, ...lines, ''].join('\n')
+
+    it('is the same when only the line numbers or the index change', () => {
+        const before = changeSignatures(at('1,2 +1,2', [' a', '-b', '+c']))
+        const after = changeSignatures(at('9,2 +9,2 @@ function f()', [' a', '-b', '+c']).replace('1111111..2222222', '3333333..4444444'))
+        assert.equal(before.get('a.ts'), after.get('a.ts'))
+    })
+
+    it('differs when a changed line moves to other context', () => {
+        assert.notEqual(changeSignatures(at('1,2 +1,2', [' a', '-b', '+c'])).get('a.ts'), changeSignatures(at('1,2 +1,2', [' other', '-b', '+c'])).get('a.ts'))
+    })
+
+    it('differs when an added or a removed line differs', () => {
+        assert.notEqual(changeSignatures(at('1,1 +1,1', ['-b', '+c'])).get('a.ts'), changeSignatures(at('1,1 +1,0', ['-b'])).get('a.ts'))
+    })
+
+    it('keeps the index line of a binary file, whose content shows nowhere else', () => {
+        const binary = (index) => ['diff --git a/i.png b/i.png', `index ${index} 100644`, 'Binary files a/i.png and b/i.png differ', ''].join('\n')
+        assert.notEqual(changeSignatures(binary('1111111..2222222')).get('i.png'), changeSignatures(binary('1111111..3333333')).get('i.png'))
     })
 })
 
