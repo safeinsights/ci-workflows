@@ -6,8 +6,10 @@ export function changedPaths(files) {
     return files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]))
 }
 
-// fix: what the author can do, for the rules that a push can repair.
+// fix: for the rules that a push can repair, what the author must change ({ why, next, override }).
+// Then the review asks the author for changes; a person's approval is only the way around it.
 const fail = (rule, reason, fix) => ({ ok: false, rule, reason, ...(fix ? { fix } : {}) })
+const count = (n, kind) => (n ? `${n} ${kind} problem${n === 1 ? '' : 's'}` : '')
 
 export function autoPass(facts) {
     const { pull, membership, files, protectedPaths, maxChangedLines, findersFailed, openImportant, openPreExisting, ruleChanges, impact } =
@@ -30,7 +32,12 @@ export function autoPass(facts) {
     // A failed finder reviewed nothing, so its empty list is no proof that the code has no problem.
     if (findersFailed) return fail(7, `${findersFailed} finder run(s) failed, so the review is not complete.`)
     if (openImportant || openPreExisting) {
-        return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`, 'Correct the findings and push')
+        const found = [count(openImportant, 'Important'), count(openPreExisting, 'Pre-existing')].filter(Boolean).join(' and ')
+        return fail(7, `${openImportant} Important and ${openPreExisting} Pre-existing finding(s) are open.`, {
+            why: `The review found ${found}. See the findings below.`,
+            next: 'Fix the problems and push. The review runs again on the push.',
+            override: 'If a finding is wrong',
+        })
     }
     // Unknown is not a level, so it always fails here.
     const rank = LEVELS.indexOf(impact)
@@ -38,7 +45,13 @@ export function autoPass(facts) {
     if (impact === 'medium') {
         // A rename or a deletion alone adds no test.
         const tests = matchingPaths(files.filter((f) => (f.additions ?? 0) > 0).map((f) => f.filename), testPaths)
-        if (!tests.length) return fail(9, 'The judged impact is medium and the PR adds no test lines.', 'Add tests and push')
+        if (!tests.length) {
+            return fail(9, 'The judged impact is medium and the PR adds no test lines.', {
+                why: 'The risk is medium, and a medium-risk change passes only when it adds tests.',
+                next: 'Add tests and push. The review runs again on the push.',
+                override: 'If the change needs no tests',
+            })
+        }
     }
     return { ok: true, impact }
 }
@@ -68,17 +81,19 @@ export function verdictSummary(result, mode, { head, since, ignored } = {}) {
             ? { title: 'approved', lines: [`${found} This PR does not need a review from a person.`] }
             : { title: 'would be approved', lines: [`${found} This PR would not need a review from a person.`, OBSERVE_NOTE] }
     }
-    const reason = result.error ?? result.reason
-    const why = since
-        ? `**Why:** ${since.login} approved commit ${short(since.sha)}, but the changes since then need a person. ${reason}`
-        : `**Why:** ${reason}`
-    if (!enforce) return { title: 'would need a person', lines: [why, OBSERVE_NOTE], rule: result.rule }
+    const { fix } = result
+    const reason = fix ? fix.why : (result.error ?? result.reason)
+    const need = fix ? 'need more work' : 'need a person'
+    const why = since ? `**Why:** ${since.login} approved commit ${short(since.sha)}, but the changes since then ${need}. ${reason}` : `**Why:** ${reason}`
+    if (!enforce) return { title: fix ? 'would need changes' : 'would need a person', lines: [why, OBSERVE_NOTE], rule: result.rule }
     const lines = [why]
     if (ignored) lines.push(`${approvalOf(ignored)} does not count: ${ignored.why}`)
     const latest = head ? `the latest commit (${short(head)})` : 'the latest commit'
-    const approval = `a reviewer with write access approves ${latest} and re-runs this check.`
-    const next = result.fix ? `${result.fix}, or ${approval}` : `A${approval.slice(1)}`
-    lines.push(`**Next step:** ${next}`)
+    if (fix) {
+        lines.push(`**Next step:** ${fix.next} ${fix.override}, a reviewer with write access can approve ${latest} and re-run this check.`)
+        return { title: 'changes needed', lines, rule: result.rule }
+    }
+    lines.push(`**Next step:** A reviewer with write access approves ${latest} and re-runs this check.`)
     return { title: 'a person must approve this PR', lines, rule: result.rule }
 }
 
@@ -90,6 +105,13 @@ export function verdictLine(result, mode, { since } = {}) {
         return mode === 'enforce' ? `Passes without a person${at}.` : `Would pass without a person${at}.`
     }
     if (result.error) return `Needs a person. ${result.error}`
-    const scope = since ? ` The changes since ${approvalOf(since)} need a person.` : ''
-    return `Needs a person: rule ${result.rule}.${scope} ${result.reason}`
+    const need = result.fix ? 'need more work' : 'need a person'
+    const scope = since ? ` The changes since ${approvalOf(since)} ${need}.` : ''
+    return `${result.fix ? 'Needs changes' : 'Needs a person'}: rule ${result.rule}.${scope} ${result.reason}`
+}
+
+// The check log's next step: the author's fix first, when a push can repair the rule.
+export function nextStepLine(result) {
+    const approve = 'a person must approve the head commit, then re-run this check.'
+    return result.fix ? `${result.fix.next} Or ${approve}` : `A${approve.slice(1)}`
 }
