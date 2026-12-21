@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { addedLines, changeSignatures, diffFiles, filterDiffText, parseDiff, unquote } from '../../ai-code-review/diff.mjs'
+import { addedLines, blocksByPath, changeSignatures, differingLines, diffFiles, filterDiffText, parseDiff, unquote } from '../../ai-code-review/diff.mjs'
 
 const MODIFY = [
     'diff --git a/src/a.ts b/src/a.ts',
@@ -131,6 +131,24 @@ describe('changeSignatures', () => {
     it('keeps the index line of a binary file, whose content shows nowhere else', () => {
         const binary = (index) => ['diff --git a/i.png b/i.png', `index ${index} 100644`, 'Binary files a/i.png and b/i.png differ', ''].join('\n')
         assert.notEqual(changeSignatures(binary('1111111..2222222')).get('i.png'), changeSignatures(binary('1111111..3333333')).get('i.png'))
+    })
+})
+
+describe('blocksByPath and differingLines', () => {
+    it('gives the block of each path, also under the old path of a rename', () => {
+        const byPath = blocksByPath(MODIFY + RENAME)
+        assert.equal(byPath.get('src/a.ts'), MODIFY)
+        assert.equal(byPath.get('new/notes.md'), RENAME)
+        assert.equal(byPath.get('old/REVIEW.md'), RENAME)
+    })
+
+    it('counts the changed lines that only one diff has, and a move as 1', () => {
+        const a = '@@ -1 +1 @@\n a\n+x\n+y\n'
+        assert.equal(differingLines(a, '@@ -9 +9 @@\n a\n+x\n+y\n'), 0)
+        assert.equal(differingLines(a, '@@ -1 +1 @@\n a\n+x\n+z\n'), 2)
+        assert.equal(differingLines(a, '@@ -1 +1 @@\n b\n+x\n+y\n'), 1)
+        // The removed line that looks like a header is inside a hunk, so it counts.
+        assert.equal(differingLines(undefined, MODIFY), 5)
     })
 })
 

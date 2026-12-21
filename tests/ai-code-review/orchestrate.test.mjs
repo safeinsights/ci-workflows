@@ -84,7 +84,7 @@ function setup({
         readRepoFile: (p) => repoFiles[p] ?? null,
         writeTemp: (name) => `/tmp/${name}`,
         judge: judging,
-        templates: { finder: 'F {{FOCUS}} {{RULES}}', verifier: 'V {{FINDINGS}}', judge: 'J {{GUIDE}} {{DIFF_PATH}}' },
+        templates: { finder: 'F {{FOCUS}} {{RULES}} {{SCOPE}}', verifier: 'V {{FINDINGS}} {{SCOPE}}', judge: 'J {{GUIDE}} {{DIFF_PATH}}' },
         schemas: { finder: 'finder.json', verifier: 'verifier.json', judge: 'judge.json' },
         log: () => {},
     })
@@ -799,6 +799,43 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
         assert.equal(result.pass, false)
         assert.equal(countOf(s.prompts, 'finder.json'), 2)
         assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
+    })
+
+    it('shows the models the PR change at both commits, not the lines that a merge added to a kept file', async () => {
+        // The merge adds "from main" to a.ts and the author resolves a conflict with "resolved".
+        const s = setup({
+            ...base,
+            diffs: {
+                [`${BASE}...${OLD}`]: hunk('src/a.ts', '@@ -1,1 +1,2 @@', [' a', '+mine']),
+                [`${BASE}...${HEAD}`]: hunk('src/a.ts', '@@ -3,1 +3,3 @@', [' a', '+mine', '+resolved']),
+                [`${OLD}...${HEAD}`]: hunk('src/a.ts', '@@ -1,2 +1,4 @@', ['+from main', '+from main too', ' a', ' mine', '+resolved']),
+            },
+        })
+        const ctx = s.ctx('pull_request', 'synchronize', enforce)
+        const written = {}
+        ctx.writeTemp = (name, text) => ((written[name] = text), `/tmp/${name}`)
+        const result = await run({ ctx: () => ctx })
+        const view = written['since-approval.diff']
+        assert.match(view, /^=== src\/a\.ts\n--- The pull request's change to this file at the approved commit 2222222 \(approved\):\n/)
+        assert.match(view, /at the head 3333333:\n[^]*\+resolved/)
+        assert.doesNotMatch(view, /from main/)
+        assert.ok(s.prompts.filter((p) => p.schemaPath === 'judge.json').every((p) => p.prompt.includes('/tmp/since-approval.diff')))
+        assert.match(s.prompts.find((p) => p.schemaPath === 'finder.json').prompt, /Review only how the change at the head differs/)
+        assert.equal(result.pass, true)
+    })
+
+    it('counts for the size limit only the lines whose PR change differs', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => `+from main ${i}`)
+        const s = setup({
+            ...base,
+            settingsText: '{"maxChangedLines":5}',
+            diffs: {
+                [`${BASE}...${OLD}`]: hunk('src/a.ts', '@@ -1,1 +1,2 @@', [' a', '+mine']),
+                [`${BASE}...${HEAD}`]: hunk('src/a.ts', '@@ -31,1 +31,3 @@', [' a', '+mine', '+resolved']),
+                [`${OLD}...${HEAD}`]: hunk('src/a.ts', '@@ -1,2 +1,33 @@', [...many, ' a', ' mine', '+resolved']),
+            },
+        })
+        assert.equal((await run(s)).pass, true)
     })
 
     it('uses an older approval when the commit of the newest one is no longer in the history', async () => {
