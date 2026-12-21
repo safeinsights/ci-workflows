@@ -130,9 +130,10 @@ export function diffFiles(text) {
     return files
 }
 
-// What the diff does to each path, without line numbers and context: the header lines, and the added
-// and removed lines in order. A merge of the base branch that only moves the lines of a change keeps
-// its changes. The index line is kept only for a binary file, whose content shows nowhere else.
+// What the diff does to each path, without line numbers: the header lines, and the hunk lines in order.
+// A merge of the base branch that only moves a change keeps its signature. The context lines stay,
+// so a commit that moves a changed line changes it. The index line is kept only for a binary file,
+// whose content shows nowhere else.
 export function changeSignatures(text) {
     const out = new Map()
     for (const block of blocks(text)) {
@@ -140,7 +141,8 @@ export function changeSignatures(text) {
         const binary = lines.some((l) => l.startsWith('Binary files ') || l === 'GIT binary patch')
         const first = lines.findIndex((l) => l.startsWith('@@ '))
         const header = (first === -1 ? lines : lines.slice(0, first)).filter((l) => l && (binary || !l.startsWith('index ')))
-        const body = first === -1 ? [] : lines.slice(first).filter((l) => l.startsWith('+') || l.startsWith('-') || l.startsWith('\\'))
+        // A hunk header becomes @@, so that two hunks do not join into one.
+        const body = first === -1 ? [] : lines.slice(first).map((l) => (l.startsWith('@@ ') ? '@@' : l))
         const signature = [...header, ...body].join('\n')
         for (const path of parseDiff(block).keys()) out.set(path, (out.get(path) ?? '') + signature)
     }

@@ -436,9 +436,11 @@ approval does not change a check that passed on it: re-run the check after you d
 An approval of an earlier commit counts for the code up to that commit. If a person with write
 access approved an earlier commit, and that approval is still their latest decision, the check
 reviews and judges only the files that changed since that commit. A file counts when the PR's
-change to it (its added and removed lines, without line numbers) differs between the approved
-commit and the head. So a deletion, a line put back to its base text, or a file that the PR adds and
-then deletes is reviewed, and a file that only a merge of the base branch changed is not. The rules
+change to it (its hunks, without line numbers) differs between the approved commit and the head.
+So a deletion, a moved line, a line put back to its base text, or a file that the PR adds and then
+deletes is reviewed, and a file that only a merge of the base branch changed is not. A merge
+conflict that the author resolves to the PR's version undoes a base change; that file is reviewed
+from the full PR diff. The rules
 above then apply to those files: no open Important or Pre-existing finding, no `high` vote, no
 protected path, and the size limit. If they pass, the bot approves the PR, so a small change that a
 reviewer asked for (for example a test) needs no new approval. If no file counts, the check passes
