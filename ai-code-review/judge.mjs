@@ -1,4 +1,4 @@
-import { fill } from './prompt.mjs'
+import { changesScope, fill } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
 
 export const JUDGES = 3
@@ -20,10 +20,7 @@ export function skippedJudgement(reasons, impact = 'unknown') {
 // What the judges rate: the whole PR, or only the changes since a person approved an earlier commit.
 export function judgeScope(diffPath, since) {
     if (!since) return `The complete changes of the pull request are the unified diff in ${diffPath}.`
-    return (
-        `A person with write access approved an earlier commit (${since.sha}) of this pull request. Judge only the changes ` +
-        `since that commit, which are the unified diff in ${diffPath}. The code that the person approved is not part of the question.`
-    )
+    return changesScope(diffPath, since, 'Judge')
 }
 
 function validJudge(out) {

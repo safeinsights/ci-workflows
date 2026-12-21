@@ -149,6 +149,43 @@ export function changeSignatures(text) {
     return out
 }
 
+// The diff text for each path, as git wrote it. A rename block is under its new and its old path.
+export function blocksByPath(text) {
+    const out = new Map()
+    for (const block of blocks(text)) {
+        for (const path of parseDiff(block).keys()) out.set(path, (out.get(path) ?? '') + block)
+    }
+    return out
+}
+
+// How the PR's change to a path differs between two diffs, without line numbers: additions are the
+// added lines that only the later diff has, the lines that the PR now adds. Every other difference is
+// a deletion, so a removed test line never counts as an added one. A change of context alone (a
+// moved line) counts as 1 deletion, so the size rule still sees it.
+export function differingLines(before = '', after = '') {
+    // The hunks only: the header lines name the paths, which a rename changes.
+    const hunks = (text) => {
+        const lines = text.split('\n')
+        const first = lines.findIndex((l) => l.startsWith('@@ '))
+        return first === -1 ? [] : lines.slice(first)
+    }
+    // Inside a hunk, a line that starts with --- or +++ is a changed line, not a header.
+    const changed = (text) => hunks(text).filter((l) => /^[+-]/.test(l))
+    const counts = new Map()
+    for (const l of changed(before)) counts.set(l, (counts.get(l) ?? 0) + 1)
+    let additions = 0
+    let deletions = 0
+    for (const l of changed(after)) {
+        if (counts.get(l) > 0) counts.set(l, counts.get(l) - 1)
+        else if (l.startsWith('+')) additions++
+        else deletions++
+    }
+    deletions += [...counts.values()].reduce((a, b) => a + b, 0)
+    const body = (text) => hunks(text).map((l) => (l.startsWith('@@ ') ? '@@' : l)).join('\n')
+    if (additions + deletions === 0 && body(before) !== body(after)) deletions = 1
+    return { additions, deletions }
+}
+
 export function filterDiffText(text, keep) {
     return blocks(text)
         .filter((block) => [...parseDiff(block).keys()].some((p) => keep.has(p)))
