@@ -431,7 +431,19 @@ write access approves the head commit and re-runs it. A check that passes on a p
 also dismisses all bot approvals, so only that person's approval counts. Observe mode never approves and never
 dismisses. Forks and bots always need a person. Drafts get the full review, because a ruleset
 starts no run when a draft is marked ready; each push to a draft costs a review. A dismissed
-approval does not change a check that passed on it: re-run the check after you dismiss one. The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
+approval does not change a check that passed on it: re-run the check after you dismiss one.
+
+An approval of an earlier commit counts for the code up to that commit. If a person with write
+access approved an earlier commit, and that approval is still their latest decision, the check
+reviews and judges only the changes since that commit, without the lines that a merge of the base
+branch added. The rules above then apply to those changes: no open Important or Pre-existing
+finding, no `high` vote, no protected path, and the size limit. If they pass, the bot approves the
+PR, so a small change that a reviewer asked for (for example a test) needs no new approval. If the
+only changes come from merges of the base branch, the check passes with no AI review. The approved
+commit must still be in the history of the PR: after a rebase or a force-push, a person must
+approve again. The review names the approval that it used, or says why an approval did not count.
+
+The run logs `MODE=enforce` or `MODE=observe`; a run is `observe` only when it has a
 `workflow_call` input and a caller's `workflow_ref`. Design:
 [`docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md`](docs/superpowers/specs/2026-12-14-ai-code-review-v6-design.md).
 
@@ -477,8 +489,9 @@ To turn it on for a repo, in one change window:
 2. Add an org ruleset with the rule "Require workflows to pass before merging", targeting that repo's
    default branch, with workflow `.github/workflows/ai-code-review.yaml` from this repo, pinned to a
    release commit SHA. On the first PR, confirm that the run logs `MODE=enforce`.
-3. Set required approvals on the default branch to 1, and turn on "Dismiss stale pull request
-   approvals when new commits are pushed".
+3. Set required approvals on the default branch to 1. Keep "Dismiss stale pull request approvals
+   when new commits are pushed" off: it dismisses the earlier approvals that the check reviews the
+   later changes from. The check still fails a PR whose changes since an approval do not pass.
 4. Remove the repo's own `ai-code-review.yaml` caller, so the review runs once.
 5. List in `CODEOWNERS` only the paths that must always have a person.
 

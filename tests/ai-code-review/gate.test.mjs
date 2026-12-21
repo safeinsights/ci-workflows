@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { botApprovals, decide, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
+import { botApprovals, decide, earlierApproval, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
 import { writeMarker } from '../../ai-code-review/marker.mjs'
 
 describe('botApprovals', () => {
@@ -60,6 +60,31 @@ describe('hasHumanApproval', () => {
     it('uses the latest deciding review of each person', async () => {
         assert.equal(await approved([person('ann', 'APPROVED'), person('ann', 'CHANGES_REQUESTED')]), false)
         assert.equal(await approved([person('ann', 'APPROVED'), person('ann', 'COMMENTED')]), true)
+    })
+})
+
+describe('earlierApproval', () => {
+    const MID = 'c'.repeat(40)
+    const earlier = (reviews) => earlierApproval(reviews, HEAD, permissionOf)
+
+    it('returns the newest approval of an earlier commit by a person with write access', async () => {
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', MID)]), { login: 'lead', sha: MID })
+        // A later review of the same person moves their approval to the end.
+        assert.deepEqual(await earlier([person('lead', 'COMMENTED', OLD), person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', MID)]), {
+            login: 'lead',
+            sha: MID,
+        })
+    })
+    it('is null when there is no earlier approval that still stands', async () => {
+        assert.equal(await earlier([]), null)
+        assert.equal(await earlier([person('ann', 'APPROVED')]), null)
+        assert.equal(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'CHANGES_REQUESTED', OLD)]), null)
+        assert.equal(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'DISMISSED', OLD)]), null)
+    })
+    it('ignores bots and people without write access', async () => {
+        assert.equal(await earlier([{ ...person('ann', 'APPROVED', OLD), user: { login: 'ann', type: 'Bot' } }]), null)
+        assert.equal(await earlier([person('stranger', 'APPROVED', OLD)]), null)
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('stranger', 'APPROVED', MID)]), { login: 'ann', sha: OLD })
     })
 })
 
