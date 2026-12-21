@@ -1,8 +1,8 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
 import { autoPass, nextStepLine, verdictLine, verdictSummary } from './autopass.mjs'
-import { diffFiles, filterDiffText, parseDiff } from './diff.mjs'
+import { changeSignatures, diffFiles, filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
-import { botApprovals, canWrite, decide, earlierApproval, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
+import { approvalStands, botApprovals, canWrite, decide, earlierApprovals, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { judgeScope, riskSection, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem } from './membership.mjs'
@@ -60,18 +60,34 @@ async function roundDiffText(ctx, previous, headSha, fullText) {
 // the changes since it, so a small push after an approval (a test that the reviewer asked for) does
 // not need the reviewer again. The commit must still be an ancestor of the head: after a rebase or a
 // force-push, the approved code is gone.
-async function approvalBase(ctx, reviews, head, permissionOf) {
-    const found = await earlierApproval(reviews, head, permissionOf)
-    if (!found) return {}
-    try {
-        const status = await ctx.github.compareStatus(found.sha, head)
-        if (status !== 'ahead') {
-            return { ignored: { ...found, why: 'that commit is no longer in the history of the PR, for example after a rebase or a force-push.' } }
+// Tries the approvals newest first, and uses the first whose commit is still in the history; ignored
+// names the newest one that did not count, so the review can say why.
+async function approvalBase(ctx, pr, reviews, head, permissionOf) {
+    let ignored
+    for (const found of await earlierApprovals(reviews, head, permissionOf)) {
+        try {
+            const status = await ctx.github.compareStatus(found.sha, head)
+            if (status !== 'ahead') {
+                ignored ??= { ...found, why: 'that commit is no longer in the history of the PR, for example after a rebase or a force-push.' }
+                continue
+            }
+            const [text, approvedText] = await Promise.all([ctx.github.diff(found.sha, head), ctx.github.diff(pr.base.sha, found.sha)])
+            return { since: found, text, approvedText, ...(ignored ? { ignored } : {}) }
+        } catch (err) {
+            ignored ??= { ...found, why: `the changes since that commit could not be read (${err.message}).` }
         }
-        return { since: found, text: await ctx.github.diff(found.sha, head) }
-    } catch (err) {
-        return { ignored: { ...found, why: `the changes since that commit could not be read (${err.message}).` } }
     }
+    return ignored ? { ignored } : {}
+}
+
+// The paths whose change by the PR differs between the approved commit and the head. A path that only
+// a merge of the base branch changed has the same PR change at both, so the approval covers it. A
+// deletion, a revert to the base text, or a file the PR adds and then deletes changes the PR change,
+// so it is reviewed: an added line alone does not show these.
+function changedSinceApproval(rawRound, approvedText, fullText) {
+    const before = changeSignatures(approvedText)
+    const after = changeSignatures(fullText)
+    return new Set([...rawRound.keys()].filter((path) => before.get(path) !== after.get(path)))
 }
 
 // The line of the first confirming verdict that gives one; verifiers find moved code from the evidence.
@@ -276,14 +292,11 @@ async function recheckBeforeApproval(ctx, pr, permissionOf, gate, since) {
     if (await hasHumanApproval(reviews, pr.head.sha, permissionOf)) {
         return { ok: false, error: 'A person approved the head commit during the review, so only that approval counts.' }
     }
-    if (since) {
-        const now = await earlierApproval(reviews, pr.head.sha, permissionOf)
-        if (now?.login !== since.login || now?.sha !== since.sha) {
-            return { ok: false, error: `${since.login}'s approval of commit ${since.sha.slice(0, 7)} changed during the review.` }
-        }
-    }
+    if (since && !(await approvalStands(reviews, pr.head.sha, permissionOf, since))) return approvalChanged(since)
     return gate
 }
+
+const approvalChanged = (since) => ({ ok: false, error: `${since.login}'s approval of commit ${since.sha.slice(0, 7)} changed during the review.` })
 
 export async function runReview(ctx) {
     const pr = ctx.event.pull_request
@@ -324,10 +337,13 @@ export async function runReview(ctx) {
     const previous = enforce ? null : continued
     const round = continued ? continued.round + 1 : 1
     // Only the pinned enforce run approves, so only it reviews from an earlier approval.
-    const base = enforce ? await approvalBase(ctx, reviews, head, permissionOf) : {}
+    const base = enforce ? await approvalBase(ctx, pr, reviews, head, permissionOf) : {}
     if (base.ignored) ctx.log(`${base.ignored.login}'s approval of ${base.ignored.sha} does not count: ${base.ignored.why}`)
     const { text: rawText, incremental } = base.since ? { text: base.text, incremental: true } : await roundDiffText(ctx, previous, head, fullText)
-    const { prAdded, baseAdded, keep } = splitRoundLines(parseDiff(rawText), full)
+    const rawRound = parseDiff(rawText)
+    const split = splitRoundLines(rawRound, full)
+    const { prAdded, baseAdded } = split
+    const keep = base.since ? changedSinceApproval(rawRound, base.approvedText, fullText) : split.keep
     const roundText = filterDiffText(rawText, keep)
     const roundDiff = parseDiff(roundText)
     const since = base.since ? { ...base.since, empty: roundDiff.size === 0 } : null
@@ -403,9 +419,11 @@ export async function runReview(ctx) {
     // Read approvals again: one that arrived during the Codex stages must not be overwritten by this result.
     const reviewsNow = await ctx.github.listReviews(pr.number)
     const approvedNow = await hasHumanApproval(reviewsNow, head, permissionOf)
-    if (enforce && !gate.ok) {
-        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(gate, 'enforce', { since })}`)
+    // The approval that the bot built on can be withdrawn between the last check and the post.
+    const final = approve && since && !approvedNow && !(await approvalStands(reviewsNow, head, permissionOf, since)) ? approvalChanged(since) : gate
+    if (enforce && !final.ok) {
+        await dismissBotApprovals(ctx, pr, reviewsNow, `The AI review no longer passes this PR. ${verdictLine(final, 'enforce', { since })}`)
     }
-    if (enforce) return enforceResult(approvedNow, gate, review.body, since)
+    if (enforce) return enforceResult(approvedNow, final, review.body, since)
     return { ...decide({ approved: approvedNow, open: importantCount(open), ruleChanges, reviewed: true }), body: review.body }
 }

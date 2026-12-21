@@ -2,14 +2,31 @@
 
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
-// git C-quotes paths with unusual characters; JSON.parse reads the common escapes.
-function unquote(path) {
-    if (!path.startsWith('"')) return path
-    try {
-        return JSON.parse(path)
-    } catch {
-        return path.slice(1, -1)
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+
+// git C-quotes paths with unusual characters: a non-ASCII name is octal escapes of its UTF-8 bytes,
+// so the protected-path rules must see the decoded name.
+export function unquote(path) {
+    if (!path.startsWith('"') || !path.endsWith('"') || path.length < 2) return path
+    const bytes = []
+    const body = path.slice(1, -1)
+    for (let i = 0; i < body.length; i++) {
+        const c = body[i]
+        if (c !== '\\') {
+            bytes.push(...new TextEncoder().encode(c))
+            continue
+        }
+        const octal = /^[0-7]{3}/.exec(body.slice(i + 1))
+        if (octal) {
+            bytes.push(parseInt(octal[0], 8))
+            i += 3
+        } else if (body[i + 1] in ESCAPES) {
+            bytes.push(ESCAPES[body[++i]])
+        } else {
+            bytes.push(92)
+        }
     }
+    return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
 function stripSide(path, side) {
@@ -17,7 +34,13 @@ function stripSide(path, side) {
     return p.startsWith(side) ? p.slice(side.length) : p
 }
 
+// The new path of a diff --git line; a block with no --- and +++ lines (a rename, a mode change or a
+// binary file) has no other source for it.
 function headerPath(line) {
+    if (line.endsWith('"')) {
+        const q = line.lastIndexOf(' "b/')
+        return q === -1 ? null : stripSide(line.slice(q + 1), 'b/')
+    }
     const i = line.lastIndexOf(' b/')
     return i === -1 ? null : line.slice(i + 3)
 }
@@ -105,6 +128,23 @@ export function diffFiles(text) {
         files.push({ filename, additions, deletions, ...(previous ? { previous_filename: previous } : {}) })
     }
     return files
+}
+
+// What the diff does to each path, without line numbers and context: the header lines, and the added
+// and removed lines in order. A merge of the base branch that only moves the lines of a change keeps
+// its changes. The index line is kept only for a binary file, whose content shows nowhere else.
+export function changeSignatures(text) {
+    const out = new Map()
+    for (const block of blocks(text)) {
+        const lines = block.split('\n')
+        const binary = lines.some((l) => l.startsWith('Binary files ') || l === 'GIT binary patch')
+        const first = lines.findIndex((l) => l.startsWith('@@ '))
+        const header = (first === -1 ? lines : lines.slice(0, first)).filter((l) => l && (binary || !l.startsWith('index ')))
+        const body = first === -1 ? [] : lines.slice(first).filter((l) => l.startsWith('+') || l.startsWith('-') || l.startsWith('\\'))
+        const signature = [...header, ...body].join('\n')
+        for (const path of parseDiff(block).keys()) out.set(path, (out.get(path) ?? '') + signature)
+    }
+    return out
 }
 
 export function filterDiffText(text, keep) {

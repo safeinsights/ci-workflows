@@ -30,15 +30,19 @@ export async function hasHumanApproval(reviews, headSha, permissionOf) {
     return false
 }
 
-// The newest approval of an earlier commit by a person with write access, when it is still that
-// person's last deciding review; null if there is none. The caller checks that the commit is an
-// ancestor of the head.
-export async function earlierApproval(reviews, headSha, permissionOf) {
+// The approvals of earlier commits by people with write access that are still each person's last
+// deciding review, newest first. The caller checks that the commit is an ancestor of the head.
+export async function earlierApprovals(reviews, headSha, permissionOf) {
     const approvals = latestDeciding(reviews).filter((r) => r.state === 'APPROVED' && r.commit_id && r.commit_id !== headSha)
+    const out = []
     for (const r of approvals.reverse()) {
-        if (WRITE.has(await permissionOf(r.user.login))) return { login: r.user.login, sha: r.commit_id }
+        if (WRITE.has(await permissionOf(r.user.login))) out.push({ login: r.user.login, sha: r.commit_id })
     }
-    return null
+    return out
+}
+
+export async function approvalStands(reviews, headSha, permissionOf, { login, sha }) {
+    return (await earlierApprovals(reviews, headSha, permissionOf)).some((a) => a.login === login && a.sha === sha)
 }
 
 // Any workflow in the repo posts as this bot, so these can include approvals that the gate never gave.

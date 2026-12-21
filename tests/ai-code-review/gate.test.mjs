@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { botApprovals, decide, earlierApproval, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
+import { approvalStands, botApprovals, decide, earlierApprovals, hasHumanApproval, importantCount, latestMarker, severityOf } from '../../ai-code-review/gate.mjs'
 import { writeMarker } from '../../ai-code-review/marker.mjs'
 
 describe('botApprovals', () => {
@@ -63,28 +63,38 @@ describe('hasHumanApproval', () => {
     })
 })
 
-describe('earlierApproval', () => {
+describe('earlierApprovals', () => {
     const MID = 'c'.repeat(40)
-    const earlier = (reviews) => earlierApproval(reviews, HEAD, permissionOf)
+    const earlier = (reviews) => earlierApprovals(reviews, HEAD, permissionOf)
 
-    it('returns the newest approval of an earlier commit by a person with write access', async () => {
-        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', MID)]), { login: 'lead', sha: MID })
-        // A later review of the same person moves their approval to the end.
-        assert.deepEqual(await earlier([person('lead', 'COMMENTED', OLD), person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', MID)]), {
-            login: 'lead',
-            sha: MID,
-        })
+    it('lists the approvals of earlier commits by people with write access, newest first', async () => {
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', MID)]), [
+            { login: 'lead', sha: MID },
+            { login: 'ann', sha: OLD },
+        ])
+        // A later deciding review of the same person moves their approval to the front.
+        assert.deepEqual(await earlier([person('lead', 'APPROVED', MID), person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', OLD)]), [
+            { login: 'lead', sha: OLD },
+            { login: 'ann', sha: OLD },
+        ])
     })
-    it('is null when there is no earlier approval that still stands', async () => {
-        assert.equal(await earlier([]), null)
-        assert.equal(await earlier([person('ann', 'APPROVED')]), null)
-        assert.equal(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'CHANGES_REQUESTED', OLD)]), null)
-        assert.equal(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'DISMISSED', OLD)]), null)
+    it('is empty when no earlier approval still stands', async () => {
+        assert.deepEqual(await earlier([]), [])
+        assert.deepEqual(await earlier([person('ann', 'APPROVED')]), [])
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'CHANGES_REQUESTED', OLD)]), [])
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('ann', 'DISMISSED', OLD)]), [])
     })
     it('ignores bots and people without write access', async () => {
-        assert.equal(await earlier([{ ...person('ann', 'APPROVED', OLD), user: { login: 'ann', type: 'Bot' } }]), null)
-        assert.equal(await earlier([person('stranger', 'APPROVED', OLD)]), null)
-        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('stranger', 'APPROVED', MID)]), { login: 'ann', sha: OLD })
+        assert.deepEqual(await earlier([{ ...person('ann', 'APPROVED', OLD), user: { login: 'ann', type: 'Bot' } }]), [])
+        assert.deepEqual(await earlier([person('ann', 'APPROVED', OLD), person('stranger', 'APPROVED', MID)]), [{ login: 'ann', sha: OLD }])
+    })
+})
+
+describe('approvalStands', () => {
+    it('is true only while the approval is still that person last deciding review', async () => {
+        const ann = { login: 'ann', sha: OLD }
+        assert.equal(await approvalStands([person('ann', 'APPROVED', OLD), person('lead', 'APPROVED', 'c'.repeat(40))], HEAD, permissionOf, ann), true)
+        assert.equal(await approvalStands([person('ann', 'APPROVED', OLD), person('ann', 'CHANGES_REQUESTED', OLD)], HEAD, permissionOf, ann), false)
     })
 })
 
