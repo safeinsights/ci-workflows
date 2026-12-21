@@ -654,10 +654,15 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
             { filename: 'src/b.ts', additions: 1, deletions: 0 },
         ],
         diffs: {
+            [`${BASE}...${OLD}`]: diffFor('src/a.ts', ['x']),
             [`${BASE}...${HEAD}`]: [diffFor('src/a.ts', ['x']), diffFor('src/b.ts', ['y'])].join(''),
             [`${OLD}...${HEAD}`]: diffFor('src/b.ts', ['y']),
         },
     }
+    const hunk = (path, at, lines, header = []) => [`diff --git a/${path} b/${path}`, ...header, `--- a/${path}`, `+++ b/${path}`, at, ...lines, ''].join('\n')
+    const gone = (path, lines) => hunk(path, `@@ -1,${lines.length} +0,0 @@`, lines.map((l) => `-${l}`), ['deleted file mode 100644']).replace(`+++ b/${path}`, '+++ /dev/null')
+    // Each case has no added line of the PR since the approval, so only the PR's change per file shows it.
+    const unseen = (diffs) => ({ ...base, settingsText: '{"protectedPaths":["src/auth.ts","src/sanitize.ts"]}', diffs })
     const run = (s, action = 'synchronize', opts = enforce) => {
         const ctx = s.ctx('pull_request', action, opts)
         ctx.event.pull_request.changed_files = 2
@@ -685,6 +690,87 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
         assert.equal(result.pass, true)
         assert.equal(s.prompts.length, 0)
         assert.match(s.posted[0].body, /The only changes since then come from merges of the base branch\./)
+    })
+
+    it('passes with no AI when a merge of the base branch only moves the lines of an approved change', async () => {
+        const s = setup({
+            ...base,
+            diffs: {
+                [`${BASE}...${OLD}`]: diffFor('src/a.ts', ['x']),
+                [`${BASE}...${HEAD}`]: hunk('src/a.ts', '@@ -2,0 +3,1 @@', ['+x']),
+                [`${OLD}...${HEAD}`]: diffFor('src/a.ts', ['m1', 'm2']),
+            },
+        })
+        const result = await run(s)
+        assert.equal(result.pass, true)
+        assert.equal(s.prompts.length, 0)
+    })
+
+    it('reviews a file that the PR added and then deleted after the approval', async () => {
+        const s = setup(
+            unseen({
+                [`${BASE}...${OLD}`]: diffFor('src/a.ts', ['x']) + diffFor('src/sanitize.ts', ['clean()']),
+                [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']),
+                [`${OLD}...${HEAD}`]: gone('src/sanitize.ts', ['clean()']),
+            }),
+        )
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.match(result.reasons[0], /The PR changes protected paths: src\/sanitize\.ts\./)
+    })
+
+    it('reviews a deletion in a file that a merge of the base branch also changed', async () => {
+        const s = setup(
+            unseen({
+                [`${BASE}...${OLD}`]: diffFor('src/a.ts', ['x']),
+                [`${BASE}...${HEAD}`]: diffFor('src/a.ts', ['x']) + hunk('src/auth.ts', '@@ -3,1 +2,0 @@', ['-if (!admin) throw']),
+                [`${OLD}...${HEAD}`]: hunk('src/auth.ts', '@@ -1,3 +1,3 @@', ['+merged()', ' a', ' b', '-if (!admin) throw']),
+            }),
+        )
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
+    })
+
+    it('reviews a commit that puts an approved line back to its base text', async () => {
+        const s = setup(
+            unseen({
+                [`${BASE}...${OLD}`]: hunk('src/auth.ts', '@@ -1,1 +1,1 @@', ['-if (!admin)', '+if (!admin || !verified)']),
+                [`${BASE}...${HEAD}`]: '',
+                [`${OLD}...${HEAD}`]: hunk('src/auth.ts', '@@ -1,1 +1,1 @@', ['-if (!admin || !verified)', '+if (!admin)']),
+            }),
+        )
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.doesNotMatch(s.posted[0].body, /come from merges of the base branch/)
+        assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
+    })
+
+    it('uses an older approval when the commit of the newest one is no longer in the history', async () => {
+        const MID = '4'.repeat(40)
+        const bob = { user: { login: 'bob', type: 'User' }, state: 'APPROVED', commit_id: MID, body: '' }
+        const s = setup({ ...base, members: ['ann', 'bob'], reviews: [earlier, bob] })
+        const ctx = s.ctx('pull_request', 'synchronize', enforce)
+        ctx.event.pull_request.changed_files = 2
+        ctx.github = { ...ctx.github, compareStatus: async (from) => (from === MID ? 'diverged' : 'ahead') }
+        const result = await runReview(ctx)
+        assert.equal(result.pass, true)
+        assert.match(s.posted[0].body, /^## AI review: approved\n\nann approved commit 2222222\./)
+    })
+
+    it('dismisses the bot approval when the approval is withdrawn after the last check', async () => {
+        let calls = 0
+        const botApproval = { id: 99, user: { login: 'github-actions[bot]', type: 'Bot' }, state: 'APPROVED', commit_id: HEAD, body: '' }
+        const s = setup({ ...base, reviews: () => (++calls <= 2 ? [earlier] : [earlier, changes, botApproval]) })
+        const result = await run(s)
+        assert.equal(s.posted[0].event, 'APPROVE')
+        assert.equal(result.pass, false)
+        assert.deepEqual(
+            s.dismissed.map(([, id]) => id),
+            [99],
+        )
+        assert.match(s.dismissed[0][2], /ann's approval of commit 2222222 changed during the review\./)
     })
 
     it('needs a person when the changes since the approval are high risk, and says so', async () => {
