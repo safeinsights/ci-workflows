@@ -203,8 +203,17 @@ The prompt contains a risk guide that defines the three levels. The default guid
 - `low`: a bug stays inside one screen or one internal tool, does not write stored data or study
   state, does not read or change permissions, authentication, secrets or research data, and is easy
   to see and revert.
-- `medium`: a bug can reach shared code paths, many users, or data that a revert does not repair.
-- `high`: a bug can expose data, grant access, corrupt stored data, or stop the service.
+- `medium`: a bug can reach shared code paths or many users, but people see it fast and a revert
+  repairs it fully. A database migration is medium when it loses or rewrites no stored data and the
+  code before the PR still works with the new schema (for example, it adds a table or a nullable
+  column).
+- `high`: a bug can expose data, grant access, change permissions, authentication or secrets, have
+  an effect outside the system, stop the service, or have any other effect that a revert does not
+  repair. A migration is high when it loses or rewrites stored data in a way that cannot be
+  restored, or when the code before the PR cannot run on the new schema. Down migrations do not run
+  in production, so they do not count as a repair.
+
+The exact text is `DEFAULT_GUIDE` in `ai-code-review/guide.mjs`.
 
 A repo replaces the default with `.github/ai-review-risk.md`, read from the base commit. The file is
 free text. If it does not exist (404), the default applies. If the read fails for another reason,

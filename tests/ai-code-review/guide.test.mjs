@@ -25,7 +25,19 @@ describe('loadGuide', () => {
     })
     it('rates as high the changes that a revert does not repair', () => {
         const high = DEFAULT_GUIDE.split('\n').find((line) => line.startsWith('- `high`'))
-        const named = ['database schema or migrations', 'effect outside the system', 'send emails', 'call external services', 'write data to outside systems']
+        const named = [
+            'migration is high when it loses or rewrites stored data',
+            'code before the pull request cannot run on the new schema',
+            'effect outside the system',
+            'send emails',
+            'call external services',
+            'write data to outside systems',
+        ]
         for (const text of named) assert.ok(high.includes(text), text)
+    })
+    it('rates as medium a migration that keeps all data and that the old code still runs on', () => {
+        const medium = DEFAULT_GUIDE.split('\n').find((line) => line.startsWith('- `medium`'))
+        assert.match(medium, /migration is medium when it loses or rewrites no stored data and the code before the pull request still works with the new schema/)
+        assert.doesNotMatch(medium, /schema or migrations/)
     })
 })
