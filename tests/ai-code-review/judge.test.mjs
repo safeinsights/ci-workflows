@@ -43,7 +43,7 @@ describe('runJudges', () => {
         const { ctx, calls } = ctxWith([vote('low')])
         const j = await runJudges(ctx, values, guide)
         assert.equal(calls.length, 3)
-        assert.ok(calls.every((c) => c.model === 'openai.gpt-6.1-sol' && c.schemaPath === 'judge.json'))
+        assert.ok(calls.every((c) => c.model === 'openai.gpt-6.2-sol' && c.schemaPath === 'judge.json'))
         assert.match(calls[0].prompt, /GUIDE TEXT \/tmp\/full\.diff/)
         assert.deepEqual(j, { impact: 'low', guide: 'repo', votes: ['low', 'low', 'low'], reach: ['low reach'], reasons: 'low reasons' })
     })

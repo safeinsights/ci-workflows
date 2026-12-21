@@ -9,7 +9,7 @@ Shared GitHub Actions workflows for SafeInsights repos. They replace the Jenkins
 | [`trivy-fs.yaml`](.github/workflows/trivy-fs.yaml) | Scans the repo for committed secrets (fails) and misconfigurations (reported) |
 | [`semgrep.yaml`](.github/workflows/semgrep.yaml) | Static analysis (SAST) with Semgrep CE: SafeInsights rules plus registry packs, annotates findings, keeps one PR comment current, fails on ERROR |
 | [`sonarqube.yaml`](.github/workflows/sonarqube.yaml) | Runs a SonarQube scan, optionally with a coverage artifact from another job |
-| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.1 on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves; can run as an org-required check that passes low-risk PRs without a person |
+| [`ai-code-review.yaml`](.github/workflows/ai-code-review.yaml) | Reviews a pull request with OpenAI Codex (GPT-6.2 Sol and GPT-6.1 Terra on Amazon Bedrock) against the repo's own CLAUDE.md, AGENTS.md and REVIEW.md: parallel finders, a verifier vote, inline comments; fails on open Important findings and on rule-file changes until a person approves; can run as an org-required check that passes low-risk PRs without a person |
 | [`jira-ready-pr.yaml`](.github/workflows/jira-ready-pr.yaml) | Sends the Jira card keys of a ready (non-draft) PR to a Jira Automation webhook, which moves the cards to Code Review |
 
 One composite action is meant for callers too:
@@ -332,7 +332,7 @@ posts the result as one PR review from `github-actions[bot]`, with inline commen
 
 | Input | Default | Notes |
 |---|---|---|
-| `depth` | `standard` | `quick`: 1 finder on Terra, 1 verifier. `standard`: 2 finders on Sol, 3 verifiers, 2 must agree. `deep`: 4 finders on Sol, 3 verifiers, 2 must agree. Verifiers use Sol. Sol is the Opus-class model (about $2.20 in / $11 out per million tokens); Terra costs about half |
+| `depth` | `standard` | `quick`: 1 finder on Terra, 1 verifier. `standard`: 2 finders on Sol, 3 verifiers, 2 must agree. `deep`: 4 finders on Sol, 3 verifiers, 2 must agree. Verifiers use Sol. Sol is GPT-6.2 Sol, the Opus-class model (about $2.20 in / $11 out per million tokens); Terra is GPT-6.1 Terra and costs about half |
 
 **Pass or fail.** The job fails while an Important finding is open or while the PR changes a rule file.
 An `APPROVED` review on the head commit from a person with write access (owner, member or
@@ -375,7 +375,7 @@ passed to the commands it runs (the AWS session is not in their environment) and
 so `sudo` is inert. The job has `contents: read`, `pull-requests: write`, `id-token: write` only. The
 worst a hostile PR can realistically do is steer its own review, and the rule-file gate makes a person
 look at any change to the rules it is reviewed against; the credentials Codex
-itself holds last an hour and are good for nothing but calling the two allowed models, which the
+itself holds last an hour and are good for nothing but calling the allowed models, which the
 budget bounds. (The `GITHUB_ENV` file the credentials step wrote is not on disk either: the runner
 deletes each step's command files when the next step starts.) And anyone able to open such a PR
 already has `id-token: write` in a `safeinsights` repo and could assume the role from a workflow of

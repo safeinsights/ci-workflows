@@ -6,9 +6,10 @@ two later PRs (one in `safeinsights/iac`, one here).
 ## Context
 
 [`ai-code-review.yaml`](../.github/workflows/ai-code-review.yaml) reviews every pull request in adopting
-`safeinsights` repos with OpenAI Codex (GPT-6.1 on Amazon Bedrock), but it only sees the diff and the
-checkout. It does not know which Jira card the PR implements, so it cannot say whether the change does
-what was asked, what the card asks for that the PR leaves out, or what the PR does beyond the card.
+`safeinsights` repos with OpenAI Codex (GPT-6.2 Sol and GPT-6.1 Terra on Amazon Bedrock), but it only
+sees the diff and the checkout. It does not know which Jira card the PR implements, so it cannot say
+whether the change does what was asked, what the card asks for that the PR leaves out, or what the PR
+does beyond the card.
 
 Nearly every PR names its card: in the branch (`OTTER-1070-rl-code-run-history`,
 `sk/shrmp/343-preview-smoke`, `SHRMP-443/tos-pn-full-page`), the title (`OTTER-1070: show...`,
