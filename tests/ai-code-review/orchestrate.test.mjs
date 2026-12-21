@@ -635,8 +635,105 @@ describe('runReview in enforce mode', () => {
         assert.equal(result.pass, false)
         assert.equal(s.posted.length, 1)
         assert.match(s.posted[0].body, /^## AI review: a person must approve this PR\n\n\*\*Why:\*\* The verdict is not available: HTTP 502/)
-        assert.match(s.posted[0].body, /\*\*Next step:\*\* A reviewer with write access approves the latest commit and re-runs this check\./)
+        assert.match(s.posted[0].body, /\*\*Next step:\*\* A reviewer with write access approves the latest commit \(3333333\) and re-runs this check\./)
         assert.match(result.reasons[0], /The verdict is not available: HTTP 502/)
+    })
+})
+
+describe('runReview in enforce mode after a person approved an earlier commit', () => {
+    const enforce = { mode: 'enforce' }
+    const earlier = { user: { login: 'ann', type: 'User' }, state: 'APPROVED', commit_id: OLD, body: '' }
+    const changes = { user: { login: 'ann', type: 'User' }, state: 'CHANGES_REQUESTED', commit_id: OLD, body: '' }
+    const high = () => ({ impact: 'high', reach: ['data'], reasons: 'data' })
+    // The PR adds line 1 of a.ts and of b.ts; after the approval only b.ts changed.
+    const base = {
+        reviews: [earlier],
+        finder: () => ({ findings: [] }),
+        prFiles: [
+            { filename: 'src/a.ts', additions: 1, deletions: 0 },
+            { filename: 'src/b.ts', additions: 1, deletions: 0 },
+        ],
+        diffs: {
+            [`${BASE}...${HEAD}`]: [diffFor('src/a.ts', ['x']), diffFor('src/b.ts', ['y'])].join(''),
+            [`${OLD}...${HEAD}`]: diffFor('src/b.ts', ['y']),
+        },
+    }
+    const run = (s, action = 'synchronize', opts = enforce) => {
+        const ctx = s.ctx('pull_request', action, opts)
+        ctx.event.pull_request.changed_files = 2
+        return runReview(ctx)
+    }
+
+    it('reviews and judges only the changes since the approval, and approves', async () => {
+        const s = setup(base)
+        const result = await run(s)
+        assert.equal(result.pass, true)
+        assert.equal(s.posted[0].event, 'APPROVE')
+        assert.match(result.reasons[0], /^Passes without a new approval: the changes since ann's approval of commit 2222222 are low impact\./)
+        assert.match(
+            s.posted[0].body,
+            /^## AI review: approved\n\nann approved commit 2222222\. The changes since then have no blocking problems, and the risk is low\. This PR does not need another review from a person\./,
+        )
+        assert.match(s.posted[0].body, /All 3 judges rated the changes since the approval as low risk\./)
+        assert.ok(s.prompts.filter((p) => p.schemaPath === 'judge.json').every((p) => p.prompt.includes('since-approval.diff')))
+    })
+
+    it('passes with no AI when the only changes since the approval come from a merge of the base branch', async () => {
+        // The diff since the approval adds a file that the PR diff does not have: it came from the base branch.
+        const s = setup({ ...base, diffs: { ...base.diffs, [`${OLD}...${HEAD}`]: diffFor('src/c.ts', ['from main']) } })
+        const result = await run(s)
+        assert.equal(result.pass, true)
+        assert.equal(s.prompts.length, 0)
+        assert.match(s.posted[0].body, /The only changes since then come from merges of the base branch\./)
+    })
+
+    it('needs a person when the changes since the approval are high risk, and says so', async () => {
+        const s = setup({ ...base, judge: high })
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.match(
+            s.posted[0].body,
+            /\*\*Why:\*\* ann approved commit 2222222, but the changes since then need a person\. The judged impact is high\.\n\n\*\*Next step:\*\* A reviewer with write access approves the latest commit \(3333333\)/,
+        )
+        assert.match(result.reasons[0], /rule 8\. The changes since ann's approval of commit 2222222 need a person\./)
+    })
+
+    it('applies the protected paths to the changes since the approval only', async () => {
+        assert.equal((await run(setup({ ...base, settingsText: '{"protectedPaths":["src/a.ts"]}' }))).pass, true)
+        const result = await run(setup({ ...base, settingsText: '{"protectedPaths":["src/b.ts"]}' }))
+        assert.match(result.reasons[0], /rule 5\. The changes since ann's approval of commit 2222222 need a person\. The PR changes protected paths: src\/b\.ts\./)
+    })
+
+    it('does not count an approval whose commit is no longer in the history, and says why', async () => {
+        const s = setup({ ...base, status: 'diverged', judge: high })
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.match(s.posted[0].body, /ann's approval of commit 2222222 does not count: that commit is no longer in the history of the PR/)
+        assert.doesNotMatch(s.posted[0].body, /ann approved commit/)
+    })
+
+    it('does not use an approval that a later change request of the same person replaced', async () => {
+        const s = setup({ ...base, reviews: [earlier, changes] })
+        await run(s)
+        assert.doesNotMatch(s.posted[0].body, /ann approved commit/)
+    })
+
+    it('does not approve when the approval changed during the review', async () => {
+        let calls = 0
+        const s = setup({ ...base, reviews: () => (++calls === 1 ? [earlier] : [earlier, changes]) })
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(s.posted[0].event, 'COMMENT')
+        assert.match(s.posted[0].body, /ann's approval of commit 2222222 changed during the review\./)
+    })
+
+    it('ignores earlier approvals in observe mode', async () => {
+        const s = setup(base)
+        await run(s, 'opened', { judging: true })
+        assert.doesNotMatch(s.posted[0].body, /ann approved commit/)
+        assert.equal(s.posted[0].event, 'COMMENT')
     })
 })
 

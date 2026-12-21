@@ -83,10 +83,32 @@ export function addedLines(files) {
     return new Map([...files].map(([path, f]) => [path, f.added]))
 }
 
+// Only after \n: with the m flag, ^ also matches after \r, U+2028 and U+2029 inside a line.
+const blocks = (text) => text.split(/(?<=\n)(?=diff --git )/).filter((block) => block.startsWith('diff --git '))
+
+// The files of a diff in the shape of the PR files API, for the gate rules. A rename counts under its
+// new path; its old path is listed with no lines, so a protected path that it leaves is still seen.
+export function diffFiles(text) {
+    const files = []
+    for (const block of blocks(text)) {
+        // parseDiff opens the new path (from the diff --git line) before the old path of a rename.
+        const [filename, previous] = parseDiff(block).keys()
+        if (!filename) continue
+        let additions = 0
+        let deletions = 0
+        // The --- and +++ header lines come before the first hunk.
+        const first = block.indexOf('\n@@ ')
+        for (const line of first === -1 ? [] : block.slice(first + 1).split('\n')) {
+            if (line.startsWith('+')) additions++
+            else if (line.startsWith('-')) deletions++
+        }
+        files.push({ filename, additions, deletions, ...(previous ? { previous_filename: previous } : {}) })
+    }
+    return files
+}
+
 export function filterDiffText(text, keep) {
-    return text
-        // Only after \n: with the m flag, ^ also matches after \r, U+2028 and U+2029 inside a line.
-        .split(/(?<=\n)(?=diff --git )/)
-        .filter((block) => block.startsWith('diff --git ') && [...parseDiff(block).keys()].some((p) => keep.has(p)))
+    return blocks(text)
+        .filter((block) => [...parseDiff(block).keys()].some((p) => keep.has(p)))
         .join('')
 }

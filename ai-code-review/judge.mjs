@@ -13,8 +13,17 @@ export function combineVotes(votes) {
     return votes.reduce((a, b) => (LEVELS.indexOf(b) > LEVELS.indexOf(a) ? b : a), 'low')
 }
 
-export function skippedJudgement(reasons) {
-    return { impact: 'unknown', guide: 'skipped', votes: [], reach: [], reasons }
+export function skippedJudgement(reasons, impact = 'unknown') {
+    return { impact, guide: 'skipped', votes: [], reach: [], reasons }
+}
+
+// What the judges rate: the whole PR, or only the changes since a person approved an earlier commit.
+export function judgeScope(diffPath, since) {
+    if (!since) return `The complete changes of the pull request are the unified diff in ${diffPath}.`
+    return (
+        `A person with write access approved an earlier commit (${since.sha}) of this pull request. Judge only the changes ` +
+        `since that commit, which are the unified diff in ${diffPath}. The code that the person approved is not part of the question.`
+    )
 }
 
 function validJudge(out) {
@@ -58,17 +67,17 @@ const GUIDES = {
     unreadable: "The repo's risk guide could not be read.",
 }
 
-function votesLine(j) {
+function votesLine(j, subject) {
     if (!j.votes.length) return 'No judge gave a rating.'
     if (j.votes.length < JUDGES) return `Only ${j.votes.length} of ${JUDGES} judges gave a rating (${j.votes.join(', ')}), so the risk is not known.`
-    if (j.votes.every((v) => v === j.votes[0])) return `All ${JUDGES} judges rated this PR as ${j.votes[0]} risk.`
-    return `The judges rated this PR ${j.votes.join(', ')}. The highest rating counts.`
+    if (j.votes.every((v) => v === j.votes[0])) return `All ${JUDGES} judges rated ${subject} as ${j.votes[0]} risk.`
+    return `The judges rated ${subject} ${j.votes.join(', ')}. The highest rating counts.`
 }
 
-// The reach and the reasons let a person audit each pass.
-export function riskSection(j) {
+// The reach and the reasons let a person audit each pass. subject: what the judges rated.
+export function riskSection(j, subject = 'this PR') {
     if (j.guide === 'skipped') return `### Risk: not judged\n${j.reasons}`
-    const lines = [`### Risk: ${j.impact}`, [votesLine(j), GUIDES[j.guide]].filter(Boolean).join(' ')]
+    const lines = [`### Risk: ${j.impact}`, [votesLine(j, subject), GUIDES[j.guide]].filter(Boolean).join(' ')]
     const reach = j.reach.slice(0, MAX_REACH).map((r) => `- ${cut(oneLine(r), MAX_REACH_TEXT)}`)
     if (j.reach.length > MAX_REACH) reach.push(`- ${j.reach.length - MAX_REACH} more`)
     if (reach.length) lines.push('', '**What a bug could affect**', ...reach)

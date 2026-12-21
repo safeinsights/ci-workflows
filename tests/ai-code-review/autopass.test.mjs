@@ -105,10 +105,52 @@ describe('verdictLine', () => {
         )
         assert.equal(verdictLine({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce'), 'Needs a person. The verdict is not available: HTTP 502')
     })
+    it('names the earlier approval', () => {
+        const since = { login: 'ann', sha: '2'.repeat(40) }
+        assert.equal(
+            verdictLine({ ok: true, impact: 'low' }, 'enforce', { since }),
+            "Passes without a new approval: the changes since ann's approval of commit 2222222 are low impact.",
+        )
+        assert.equal(
+            verdictLine({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'enforce', { since }),
+            "Needs a person: rule 8. The changes since ann's approval of commit 2222222 need a person. The judged impact is high.",
+        )
+    })
 })
 
 describe('verdictSummary', () => {
     const approval = 'a reviewer with write access approves the latest commit and re-runs this check.'
+    const HEAD = '3'.repeat(40)
+    const since = { login: 'ann', sha: '2'.repeat(40) }
+
+    it('names the head commit in the next step', () => {
+        const s = verdictSummary({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'enforce', { head: HEAD })
+        assert.equal(s.lines.at(-1), '**Next step:** A reviewer with write access approves the latest commit (3333333) and re-runs this check.')
+    })
+
+    it('says whose approval the changes since it build on', () => {
+        assert.deepEqual(verdictSummary({ ok: true, impact: 'low' }, 'enforce', { head: HEAD, since }), {
+            title: 'approved',
+            lines: [
+                'ann approved commit 2222222. The changes since then have no blocking problems, and the risk is low. This PR does not need another review from a person.',
+            ],
+        })
+        assert.match(verdictSummary({ ok: true, impact: 'medium' }, 'enforce', { since }).lines[0], /the risk is medium and the changes add tests\./)
+        assert.match(
+            verdictSummary({ ok: true, impact: 'low' }, 'enforce', { since: { ...since, empty: true } }).lines[0],
+            /^ann approved commit 2222222\. The only changes since then come from merges of the base branch\./,
+        )
+        const fail = verdictSummary({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'enforce', { head: HEAD, since })
+        assert.equal(fail.lines[0], '**Why:** ann approved commit 2222222, but the changes since then need a person. The judged impact is high.')
+    })
+
+    it('says why an earlier approval does not count', () => {
+        const s = verdictSummary({ ok: false, rule: 8, reason: 'The judged impact is high.' }, 'enforce', {
+            head: HEAD,
+            ignored: { ...since, why: 'that commit is no longer in the history of the PR.' },
+        })
+        assert.equal(s.lines[1], "ann's approval of commit 2222222 does not count: that commit is no longer in the history of the PR.")
+    })
 
     it('says that the PR is approved, with the risk', () => {
         assert.deepEqual(verdictSummary({ ok: true, impact: 'low' }, 'enforce'), {

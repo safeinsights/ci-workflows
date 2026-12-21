@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { addedLines, filterDiffText, parseDiff } from '../../ai-code-review/diff.mjs'
+import { addedLines, diffFiles, filterDiffText, parseDiff } from '../../ai-code-review/diff.mjs'
 
 const MODIFY = [
     'diff --git a/src/a.ts b/src/a.ts',
@@ -81,6 +81,19 @@ describe('parseDiff', () => {
 describe('addedLines', () => {
     it('maps each path to its added lines', () => {
         assert.deepEqual([...addedLines(parseDiff(NEW_FILE)).get('b.ts')], [1, 2])
+    })
+})
+
+describe('diffFiles', () => {
+    it('counts the added and removed lines of each file, and gives a rename its old path', () => {
+        assert.deepEqual(diffFiles(MODIFY + DELETE + RENAME + NEW_FILE), [
+            // The line that looks like a header is inside a hunk, so it is a removed line.
+            { filename: 'src/a.ts', additions: 3, deletions: 2 },
+            { filename: 'docs/REVIEW.md', additions: 0, deletions: 2 },
+            { filename: 'new/notes.md', additions: 0, deletions: 0, previous_filename: 'old/REVIEW.md' },
+            { filename: 'b.ts', additions: 2, deletions: 0 },
+        ])
+        assert.deepEqual(diffFiles(''), [])
     })
 })
 

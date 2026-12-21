@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { combineVotes, MAX_REACH, MAX_REACH_TEXT, MAX_REASONS, riskSection, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
+import { combineVotes, judgeScope, MAX_REACH, MAX_REACH_TEXT, MAX_REASONS, riskSection, runJudges, skippedJudgement } from '../../ai-code-review/judge.mjs'
 
 const guide = { source: 'repo', text: 'GUIDE TEXT' }
 const values = { PR: 7, REPO: 'o/r', TITLE: 'T', DESCRIPTION: 'D', DIFF_PATH: '/tmp/full.diff', RULES: 'R' }
@@ -73,7 +73,20 @@ describe('runJudges', () => {
     })
 })
 
+describe('judgeScope', () => {
+    it('says what the judges rate: the whole PR, or the changes since an approval', () => {
+        assert.equal(judgeScope('/tmp/full.diff', null), 'The complete changes of the pull request are the unified diff in /tmp/full.diff.')
+        assert.match(judgeScope('/tmp/s.diff', { login: 'ann', sha: 'abc' }), /approved an earlier commit \(abc\).*Judge only the changes since that commit, which are the unified diff in \/tmp\/s\.diff\./)
+    })
+})
+
 describe('riskSection', () => {
+    it('names what the judges rated', () => {
+        const j = { impact: 'low', guide: 'default', votes: ['low', 'low', 'low'], reach: [], reasons: '' }
+        assert.match(riskSection(j, 'the changes since the approval'), /All 3 judges rated the changes since the approval as low risk\./)
+        assert.equal(skippedJudgement('r', 'low').impact, 'low')
+    })
+
     it('states the impact, the votes and the guide', () => {
         const j = { impact: 'medium', guide: 'default', votes: ['low', 'medium', 'low'], reach: [], reasons: '' }
         assert.equal(

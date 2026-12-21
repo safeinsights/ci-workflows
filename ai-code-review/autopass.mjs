@@ -45,29 +45,51 @@ export function autoPass(facts) {
 
 const OBSERVE_NOTE = 'This repo runs the review in observe mode: this is what enforce mode would do, and it does not change the result of this check.'
 
+export const short = (sha) => String(sha).slice(0, 7)
+
+// since: the earlier approval whose later changes this round reviewed ({ login, sha, empty }).
+// ignored: an earlier approval that does not count ({ login, sha, why }).
+const approvalOf = ({ login, sha }) => `${login}'s approval of commit ${short(sha)}`
+
 // The top of the review body: the decision, the reason and the next step, for a person to read.
-export function verdictSummary(result, mode) {
+export function verdictSummary(result, mode, { head, since, ignored } = {}) {
     const enforce = mode === 'enforce'
     if (result.ok) {
-        const risk = result.impact === 'medium' ? 'the risk is medium and the PR adds tests' : 'the risk is low'
+        const subject = since ? 'the changes add tests' : 'the PR adds tests'
+        const risk = result.impact === 'medium' ? `the risk is medium and ${subject}` : 'the risk is low'
+        if (since) {
+            const changes = since.empty
+                ? 'The only changes since then come from merges of the base branch.'
+                : `The changes since then have no blocking problems, and ${risk}.`
+            return { title: 'approved', lines: [`${since.login} approved commit ${short(since.sha)}. ${changes} This PR does not need another review from a person.`] }
+        }
         const found = `No blocking problems found, and ${risk}.`
         return enforce
             ? { title: 'approved', lines: [`${found} This PR does not need a review from a person.`] }
             : { title: 'would be approved', lines: [`${found} This PR would not need a review from a person.`, OBSERVE_NOTE] }
     }
-    const why = `**Why:** ${result.error ?? result.reason}`
+    const reason = result.error ?? result.reason
+    const why = since
+        ? `**Why:** ${since.login} approved commit ${short(since.sha)}, but the changes since then need a person. ${reason}`
+        : `**Why:** ${reason}`
     if (!enforce) return { title: 'would need a person', lines: [why, OBSERVE_NOTE], rule: result.rule }
-    const approval = 'a reviewer with write access approves the latest commit and re-runs this check.'
+    const lines = [why]
+    if (ignored) lines.push(`${approvalOf(ignored)} does not count: ${ignored.why}`)
+    const latest = head ? `the latest commit (${short(head)})` : 'the latest commit'
+    const approval = `a reviewer with write access approves ${latest} and re-runs this check.`
     const next = result.fix ? `${result.fix}, or ${approval}` : `A${approval.slice(1)}`
-    return { title: 'a person must approve this PR', lines: [why, `**Next step:** ${next}`], rule: result.rule }
+    lines.push(`**Next step:** ${next}`)
+    return { title: 'a person must approve this PR', lines, rule: result.rule }
 }
 
 // One line, for the check log and the dismissal message.
-export function verdictLine(result, mode) {
+export function verdictLine(result, mode, { since } = {}) {
     if (result.ok) {
+        if (since) return `Passes without a new approval: the changes since ${approvalOf(since)} are ${result.impact} impact.`
         const at = result.impact === 'medium' ? ' at medium impact' : ''
         return mode === 'enforce' ? `Passes without a person${at}.` : `Would pass without a person${at}.`
     }
     if (result.error) return `Needs a person. ${result.error}`
-    return `Needs a person: rule ${result.rule}. ${result.reason}`
+    const scope = since ? ` The changes since ${approvalOf(since)} need a person.` : ''
+    return `Needs a person: rule ${result.rule}.${scope} ${result.reason}`
 }
