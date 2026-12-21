@@ -138,8 +138,9 @@ such as #28 change those signatures.
   read by one step that holds no GitHub token, and never reaches Codex.
 - New `workflow_call` inputs: `jira-site` (string, default `openstax.atlassian.net`) and
   `jira-projects` (string, default `OTTER,SHRMP,SIINFOSEC`; empty turns the lookup off). A ruleset
-  run has no inputs, so the step reads `inputs.jira-site || 'openstax.atlassian.net'` and the same
-  for the projects: enforce mode always uses the defaults.
+  run has no inputs, and enforce mode then uses the defaults. The step passes the inputs unchanged:
+  no `||` fallback in the expression, because an empty string is false there and `''` would turn
+  back into the defaults.
 - New step "Read the PR's title and description", after the tooling checkout, with the same `if:` as
   the AWS steps (`github.event_name == 'pull_request'`, not approved, not skipped). `env:` `GH_TOKEN`,
   `REPO` and `PR`. It runs
@@ -147,7 +148,9 @@ such as #28 change those signatures.
   On failure it prints a `::warning::` and removes the file, and both readers fall back to the event's
   copy.
 - New step "Look up the PR's Jira card" after `configure-aws-credentials` and before "Review the PR",
-  same `if:`. `env:` `JIRA_SITE` and `JIRA_PROJECTS` only, no `GH_TOKEN`. It runs
+  same `if:`. `env:` `JIRA_SITE: ${{ inputs.jira-site }}`, `JIRA_PROJECTS: ${{ inputs.jira-projects }}`
+  and `CALLED: ${{ inputs.depth }}`, no `GH_TOKEN`. A `workflow_call` run always has `depth` (it has
+  a default) and a ruleset run never has it, so an empty `CALLED` means no inputs. It runs
   `node .ai-code-review-tooling/ai-code-review/jira-lookup.mjs`. The AWS session that
   `configure-aws-credentials` exported is what reads the secret.
 - "Review the PR": no new `env:`. `review.mjs` reads `pr.json`, `jira.json` and `jira.md` from
@@ -159,7 +162,10 @@ such as #28 change those signatures.
 can fake them. `jira-lookup.mjs` is the entry point, like `review.mjs`. Limits:
 `MAX_KEYS=3 MAX_COMMENTS=10 MAX_LINKS=10 COMMENT_CHARS=1500 DESCRIPTION_CHARS=8000 FILE_BYTES=40000`.
 
-1. Validate `JIRA_SITE` (`^[A-Za-z0-9.-]+$`) and each project key (`^[A-Z][A-Z0-9_]*$` after
+1. When `CALLED` is empty, use the defaults `openstax.atlassian.net` and `OTTER,SHRMP,SIINFOSEC`
+   (constants in `jira.mjs`; a test checks that they match the `workflow_call` defaults). Otherwise
+   take `JIRA_SITE` and `JIRA_PROJECTS` as given, so an explicit `''` keeps the lookup off. Validate
+   `JIRA_SITE` (`^[A-Za-z0-9.-]+$`) and each project key (`^[A-Z][A-Z0-9_]*$` after
    upper-casing). A bad value is a caller bug: `::error::`, exit 1. An empty list writes
    `status: "off"` with the line "Jira lookup is off for this repository." and exits 0 without
    touching the secret.
@@ -230,11 +236,13 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
   already writes; write it once and reuse it) and the checkout. It runs in every round, also when
   the round diff is empty, because the coverage of the whole PR is what it reports. With
   `withRetry`; when it still fails, a note says so and the review continues as without a card.
-- **Unmet requirements.** When the PR is not partial, each `not_met` item goes to the verifiers with
-  the fresh findings, as an item with id `R<n>`, its requirement as the summary, the main file named
-  by the coverage pass (or the card key) and line 0. The majority rule is the same as for findings.
-  Confirmed items are unmet requirements; rejected ones stay in the list as "not met (not confirmed
-  by the verifiers)" and do not block.
+- **Unmet requirements.** When the PR is not partial, each `not_met` item, and each `partly_met` item
+  whose `missing` is not empty, goes to the verifiers with the fresh findings, as an item with id
+  `R<n>`: the requirement and what is missing as the summary, the main file named by the coverage
+  pass (or the card key) and line 0. A complete PR that delivers one of two required behaviors is
+  partly met, and the missing behavior must block like a requirement that is not met at all. The
+  majority rule is the same as for findings. Confirmed items are unmet requirements; rejected ones
+  stay in the list with "(not confirmed by the verifiers)" and do not block.
 - **Gate.** Confirmed unmet requirements block like open Important findings: `judgeRound` skips the
   judges when there are any, `autoPass` fails rule 7 with "<n> card requirement(s) are not met", and
   `decide` counts them. The marker records the count as `unmet`, so a review event in observe mode
@@ -267,9 +275,9 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
   a card requirement that the diff does not cover: a separate pass checks coverage of the whole PR.
   A change well outside the card's scope is at most a Nit, and a small refactor next to the change
   is not a finding."
-- `verifier.md`: "An item with an id starting with R is a card requirement that a coverage pass
-  found not met. Confirm it only when the card asks for it, the description does not defer it, and
-  neither the diff nor the checkout delivers it."
+- `verifier.md`: "An item with an id starting with R is a card requirement, or the part of one, that
+  a coverage pass found missing. Confirm it only when the card asks for it, the description does not
+  defer it, and neither the diff nor the checkout delivers it."
 - `judge.md`: the card is context for what the change is meant to do; the judges still rate only
   impact and reach.
 - New `coverage.md`: the PR number and repository, `{{TITLE}}`, `{{DESCRIPTION}}`, `{{DIFF_PATH}}`
@@ -278,20 +286,22 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
   follow-up, so the card's main work was done in an earlier PR.", or empty). Rules: list the card's
   requirements, at most 10, grouping small ones, each paraphrased in a few words; mark each **met**,
   **partly met**, **not met**, **not in this PR** or **not verifiable from the diff**, with the main
-  file for met or partly met. A requirement that depends on images or Figma is not verifiable. For a
+  file for met or partly met. For partly met and not met, say in a few words what the diff does not
+  deliver. Never group a met requirement with an unmet one, so that grouping cannot hide a gap. A
+  requirement that depends on images or Figma is not verifiable. For a
   partial PR, or a requirement the description defers, an uncovered requirement is "not in this
   PR", never "not met". The card's status is not evidence of earlier work: a card is in review while
   its first PR is reviewed.
-- New `schemas/coverage.json`: `{ requirements: [{ requirement, status, file }] }`, `status` one of
-  `met`, `partly_met`, `not_met`, `not_in_this_pr`, `not_verifiable`, `file` a string (empty when
-  none); at most 10 items.
+- New `schemas/coverage.json`: `{ requirements: [{ requirement, status, file, missing }] }`, `status`
+  one of `met`, `partly_met`, `not_met`, `not_in_this_pr`, `not_verifiable`; `file` and `missing`
+  strings (empty when none); at most 10 items.
 
 ### `ai-code-review/payload.mjs`
 
 - After the verdict lines and before "### Findings": the card lines from `jira.json`, one per line.
 - After the findings and before the risk section: "### Card coverage", one line per requirement,
   `- <requirement>: **<status>**` plus `` (`<file>`) `` for met or partly met; a confirmed unmet
-  requirement reads **not met (blocks)**.
+  requirement reads **not met (blocks)** or **partly met (blocks)**, followed by what is missing.
 - The marker gains `unmet`. Older markers without it count as 0.
 
 ### Tests (`tests/ai-code-review/`)
@@ -299,11 +309,14 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
 - `jira.test.mjs` (new): key extraction for every key row of the edge cases below, separators and
   case, the body fallback and referenced keys, the cap; rendering with pseudonyms; the per-card byte
   share with two and three long cards; the HTTP reason mapping; placeholder and malformed secrets;
-  that no output line contains the token or the user.
+  that no output line contains the token or the user; defaults without `CALLED`, an explicit empty
+  `jira-projects` with `CALLED` set (off, secret never read), and defaults equal to the
+  `workflow_call` defaults.
 - `orchestrate.test.mjs`: card found, none and failed; stacked, not stacked on a non-default base,
   and the lookup error; follow-up title; an incremental round still runs coverage on the full diff;
   a since-approval round (#28) lists but does not block unmet requirements; coverage run failure;
-  `R` items through the verifier vote.
+  `R` items through the verifier vote, including a confirmed `partly_met` item that blocks on a
+  complete PR and does not on a partial one.
 - `prompt.test.mjs`, `payload.test.mjs`, `autopass.test.mjs`, `gate.test.mjs`, `github.test.mjs`:
   the card paragraph, the card lines and coverage section, rule 7 with unmet requirements, `decide`
   with `unmet`, `openPullsWithHead` encoding.
@@ -376,7 +389,7 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
 | `shrmp/343`, `SHRMP 443`, `OTTER_12`, `otter-1070`                                         | Separator class, case-insensitive, normalized to `KEY-123`                                           |
 | `OTTER-897/898/901/902/903`                                                                | Only `OTTER-897` (documented)                                                                        |
 | More than 3 keys, duplicates                                                               | First-seen order, dedupe, cap 3                                                                      |
-| `jira-projects: ''`                                                                        | Lookup off; secret never read                                                                        |
+| `jira-projects: ''` (`workflow_call` run)                                                  | Lookup off; secret never read                                                                        |
 | Ruleset run (enforce mode, no inputs)                                                      | Default site and projects                                                                            |
 | Malformed inputs                                                                           | Caller bug: `::error::`, job fails                                                                   |
 | Secret unreadable, placeholder, wrong shape; tenant_info down; 401, 403, 404, 5xx, timeout | `::warning::` with reason, card line, `status: failed`, review proceeds                              |
@@ -402,7 +415,8 @@ Any error after step 1 ends in `status: "failed"` and exit 0: the review runs wi
 | Long comment thread (more than 10)                                                         | Newest 10; pseudonyms are per card, so the same letter is the same person on that card               |
 | Incremental round (v5) or round since an approval (#28)                                    | Finders see that diff; coverage always uses the full PR diff                                         |
 | Coverage run fails after retries                                                           | Note in the review; reviewed as without a card                                                       |
-| Verifiers reject an unmet requirement                                                      | Listed as "not met (not confirmed by the verifiers)"; does not block                                 |
+| Requirement partly met on a complete PR                                                    | The missing part goes to the verifiers; confirmed, it blocks                                         |
+| Verifiers reject an unmet requirement                                                      | Listed with "(not confirmed by the verifiers)"; does not block                                       |
 
 ## Verification
 
