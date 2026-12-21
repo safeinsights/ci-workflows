@@ -838,6 +838,70 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
         assert.equal((await run(s)).pass, true)
     })
 
+    it('does not count deleted test lines as added tests at medium risk', async () => {
+        const s = setup({
+            ...base,
+            judge: () => ({ impact: 'medium', reach: ['one screen'], reasons: 'r' }),
+            diffs: {
+                [`${BASE}...${OLD}`]: diffFor('src/a.ts', ['x']),
+                [`${BASE}...${HEAD}`]: hunk('src/a.ts', '@@ -0,0 +1,2 @@', ['+x', '+y']) + hunk('src/a.test.ts', '@@ -1,2 +0,0 @@', ['-it(a)', '-it(b)']),
+                [`${OLD}...${HEAD}`]: hunk('src/a.ts', '@@ -1,0 +2,1 @@', ['+y']) + hunk('src/a.test.ts', '@@ -1,2 +0,0 @@', ['-it(a)', '-it(b)']),
+            },
+        })
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 9\..*adds no test lines/)
+    })
+
+    const renameTo = (from, to, lines) =>
+        [`diff --git a/${from} b/${to}`, 'similarity index 60%', `rename from ${from}`, `rename to ${to}`, `--- a/${from}`, `+++ b/${to}`, ...lines, ''].join('\n')
+    const twenty = Array.from({ length: 20 }, (_, i) => `l${i}`)
+
+    it('counts a file that a merge renamed under its old path too, so it is not 0 lines', async () => {
+        // The approved PR adds 20 lines to a.ts; main renames it to b.ts, and the merge drops the 20 lines.
+        const s = setup({
+            ...base,
+            settingsText: '{"maxChangedLines":5}',
+            diffs: {
+                [`${BASE}...${OLD}`]: hunk('src/a.ts', '@@ -1,1 +1,21 @@', [' keep', ...twenty.map((l) => `+${l}`)]) + diffFor('src/c.ts', ['z']),
+                [`${BASE}...${HEAD}`]: diffFor('src/c.ts', ['z']),
+                [`${OLD}...${HEAD}`]: renameTo('src/a.ts', 'src/b.ts', ['@@ -1,21 +1,1 @@', ' keep', ...twenty.map((l) => `-${l}`)]) + diffFor('src/c.ts', ['z']),
+            },
+        })
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.match(result.reasons[0], /rule 6\..*20 lines/)
+    })
+
+    it('compares a file renamed after the approval with its approved change, so a pure rename counts 0', async () => {
+        const added = (path) => hunk(path, '@@ -0,0 +1,20 @@', twenty.map((l) => `+${l}`)).replace(`--- a/${path}`, '--- /dev/null')
+        const s = setup({
+            ...base,
+            settingsText: '{"maxChangedLines":5}',
+            diffs: {
+                [`${BASE}...${OLD}`]: added('src/a.ts'),
+                [`${BASE}...${HEAD}`]: added('src/b.ts'),
+                [`${OLD}...${HEAD}`]: renameTo('src/a.ts', 'src/b.ts', []).replace('similarity index 60%', 'similarity index 100%').replace(/--- .*\n\+\+\+ .*\n/, ''),
+            },
+        })
+        const ctx = s.ctx('pull_request', 'synchronize', enforce)
+        const written = {}
+        ctx.writeTemp = (name, text) => ((written[name] = text), `/tmp/${name}`)
+        const result = await run({ ctx: () => ctx })
+        assert.equal(result.pass, true)
+        assert.match(written['since-approval.diff'], /^=== src\/b\.ts \(renamed from src\/a\.ts since the approved commit\)\n[^]*\+l19/)
+        assert.doesNotMatch(written['since-approval.diff'], /did not change this file/)
+    })
+
+    it('ignores a rename that a merge brings in for a file the PR does not change', async () => {
+        const s = setup({
+            ...base,
+            settingsText: '{"protectedPaths":["src/y.ts"]}',
+            diffs: { ...base.diffs, [`${OLD}...${HEAD}`]: diffFor('src/b.ts', ['y']) + renameTo('src/x.ts', 'src/y.ts', []) },
+        })
+        assert.equal((await run(s)).pass, true)
+    })
+
     it('uses an older approval when the commit of the newest one is no longer in the history', async () => {
         const MID = '4'.repeat(40)
         const bob = { user: { login: 'bob', type: 'User' }, state: 'APPROVED', commit_id: MID, body: '' }

@@ -158,25 +158,32 @@ export function blocksByPath(text) {
     return out
 }
 
-// The number of added and removed lines that one diff of a path has and the other does not, without
-// line numbers. A moved line has the same lines and counts as 1, so the size rule still sees it.
+// How the PR's change to a path differs between two diffs, without line numbers: additions are the
+// added lines that only the later diff has, the lines that the PR now adds. Every other difference is
+// a deletion, so a removed test line never counts as an added one. A change of context alone (a
+// moved line) counts as 1 deletion, so the size rule still sees it.
 export function differingLines(before = '', after = '') {
-    // The --- and +++ header lines come before the first hunk; inside a hunk they are changed lines.
-    const changed = (text) => {
+    // The hunks only: the header lines name the paths, which a rename changes.
+    const hunks = (text) => {
         const lines = text.split('\n')
         const first = lines.findIndex((l) => l.startsWith('@@ '))
-        return first === -1 ? [] : lines.slice(first).filter((l) => /^[+-]/.test(l))
+        return first === -1 ? [] : lines.slice(first)
     }
+    // Inside a hunk, a line that starts with --- or +++ is a changed line, not a header.
+    const changed = (text) => hunks(text).filter((l) => /^[+-]/.test(l))
     const counts = new Map()
     for (const l of changed(before)) counts.set(l, (counts.get(l) ?? 0) + 1)
-    let added = 0
+    let additions = 0
+    let deletions = 0
     for (const l of changed(after)) {
         if (counts.get(l) > 0) counts.set(l, counts.get(l) - 1)
-        else added++
+        else if (l.startsWith('+')) additions++
+        else deletions++
     }
-    const removed = [...counts.values()].reduce((a, b) => a + b, 0)
-    const withoutNumbers = (text) => text.replace(/^@@ .*$/gm, '@@')
-    return Math.max(added + removed, withoutNumbers(before) === withoutNumbers(after) ? 0 : 1)
+    deletions += [...counts.values()].reduce((a, b) => a + b, 0)
+    const body = (text) => hunks(text).map((l) => (l.startsWith('@@ ') ? '@@' : l)).join('\n')
+    if (additions + deletions === 0 && body(before) !== body(after)) deletions = 1
+    return { additions, deletions }
 }
 
 export function filterDiffText(text, keep) {
