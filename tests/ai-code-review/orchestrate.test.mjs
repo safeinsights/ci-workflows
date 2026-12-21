@@ -685,7 +685,11 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
 
     it('passes with no AI when the only changes since the approval come from a merge of the base branch', async () => {
         // The diff since the approval adds a file that the PR diff does not have: it came from the base branch.
-        const s = setup({ ...base, diffs: { ...base.diffs, [`${OLD}...${HEAD}`]: diffFor('src/c.ts', ['from main']) } })
+        // The PR's own change is the same at both commits.
+        const s = setup({
+            ...base,
+            diffs: { ...base.diffs, [`${BASE}...${OLD}`]: base.diffs[`${BASE}...${HEAD}`], [`${OLD}...${HEAD}`]: diffFor('src/c.ts', ['from main']) },
+        })
         const result = await run(s)
         assert.equal(result.pass, true)
         assert.equal(s.prompts.length, 0)
@@ -744,6 +748,56 @@ describe('runReview in enforce mode after a person approved an earlier commit', 
         const result = await run(s)
         assert.equal(result.pass, false)
         assert.doesNotMatch(s.posted[0].body, /come from merges of the base branch/)
+        assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
+    })
+
+    it('reviews a commit that moves an approved line, with no merge', async () => {
+        const fn = (name, body) => [` function ${name}() {`, ...body, ' }']
+        const s = setup(
+            unseen({
+                [`${BASE}...${OLD}`]: hunk('src/auth.ts', '@@ -1,4 +1,5 @@', [...fn('deleteStudy', ['+  requireAdmin(user)']), ...fn('listStudies', [])]),
+                [`${BASE}...${HEAD}`]: hunk('src/auth.ts', '@@ -1,4 +1,5 @@', [...fn('deleteStudy', []), ...fn('listStudies', ['+  requireAdmin(user)'])]),
+                [`${OLD}...${HEAD}`]: hunk('src/auth.ts', '@@ -1,5 +1,5 @@', [...fn('deleteStudy', ['-  requireAdmin(user)']), ...fn('listStudies', ['+  requireAdmin(user)'])]),
+            }),
+        )
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
+        assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
+    })
+
+    it('keeps a finding on a line that a commit put back to its base text', async () => {
+        const reverted = { file: 'src/check.ts', line: 1, severity: 'important', summary: 'The verified check is gone', evidence: 'if (!admin)' }
+        const s = setup({
+            ...base,
+            finder: () => ({ findings: [reverted] }),
+            files: { 'src/a.ts': 'code', 'src/check.ts': 'if (!admin)' },
+            // The PR also adds line 5 of the file, so the file stays in the full PR diff.
+            diffs: {
+                [`${BASE}...${OLD}`]: hunk('src/check.ts', '@@ -1,1 +1,1 @@', ['-if (!admin)', '+if (!admin || !verified)']).replace(/\n$/, '\n@@ -4,0 +5,1 @@\n+log()\n'),
+                [`${BASE}...${HEAD}`]: hunk('src/check.ts', '@@ -4,0 +5,1 @@', ['+log()']),
+                [`${OLD}...${HEAD}`]: hunk('src/check.ts', '@@ -1,1 +1,1 @@', ['-if (!admin || !verified)', '+if (!admin)']),
+            },
+        })
+        const result = await run(s)
+        assert.ok(countOf(s.prompts, 'verifier.json') > 0)
+        assert.equal(result.pass, false)
+        assert.notEqual(s.posted[0].event, 'APPROVE')
+        assert.match(result.reasons[0], /rule 7\./)
+    })
+
+    it('reviews a merge conflict that the author resolved to the PR version, which undoes a base change', async () => {
+        // The file is the same at the approved commit and at the head, so it is not in the diff since the approval.
+        const s = setup(
+            unseen({
+                [`${BASE}...${OLD}`]: hunk('src/auth.ts', '@@ -1,1 +1,1 @@', ['-if (!admin) throw no', '+if (!admin) throw notAllowed']),
+                [`${BASE}...${HEAD}`]: hunk('src/auth.ts', '@@ -1,1 +1,1 @@', ['-if (!admin || suspended) throw no', '+if (!admin) throw notAllowed']),
+                [`${OLD}...${HEAD}`]: diffFor('src/main.ts', ['from main']),
+            }),
+        )
+        const result = await run(s)
+        assert.equal(result.pass, false)
+        assert.equal(countOf(s.prompts, 'finder.json'), 2)
         assert.match(result.reasons[0], /The PR changes protected paths: src\/auth\.ts\./)
     })
 

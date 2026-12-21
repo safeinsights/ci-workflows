@@ -114,10 +114,14 @@ describe('unquote', () => {
 describe('changeSignatures', () => {
     const at = (start, lines) => ['diff --git a/a.ts b/a.ts', 'index 1111111..2222222 100644', '--- a/a.ts', '+++ b/a.ts', `@@ -${start} @@`, ...lines, ''].join('\n')
 
-    it('is the same when only the line numbers, the context or the index change', () => {
+    it('is the same when only the line numbers or the index change', () => {
         const before = changeSignatures(at('1,2 +1,2', [' a', '-b', '+c']))
-        const after = changeSignatures(at('9,2 +9,2', [' other', '-b', '+c']).replace('1111111..2222222', '3333333..4444444'))
+        const after = changeSignatures(at('9,2 +9,2 @@ function f()', [' a', '-b', '+c']).replace('1111111..2222222', '3333333..4444444'))
         assert.equal(before.get('a.ts'), after.get('a.ts'))
+    })
+
+    it('differs when a changed line moves to other context', () => {
+        assert.notEqual(changeSignatures(at('1,2 +1,2', [' a', '-b', '+c'])).get('a.ts'), changeSignatures(at('1,2 +1,2', [' other', '-b', '+c'])).get('a.ts'))
     })
 
     it('differs when an added or a removed line differs', () => {

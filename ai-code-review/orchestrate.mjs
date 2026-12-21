@@ -80,14 +80,20 @@ async function approvalBase(ctx, pr, reviews, head, permissionOf) {
     return ignored ? { ignored } : {}
 }
 
-// The paths whose change by the PR differs between the approved commit and the head. A path that only
+// The diff of the paths whose change by the PR differs between the approved commit and the head. A path that only
 // a merge of the base branch changed has the same PR change at both, so the approval covers it. A
 // deletion, a revert to the base text, or a file the PR adds and then deletes changes the PR change,
-// so it is reviewed: an added line alone does not show these.
-function changedSinceApproval(rawRound, approvedText, fullText) {
+// so it is reviewed: an added line alone does not show these. The text is the diff since the approval
+// for those paths. A path that is the same at both commits but whose PR change still differs (a merge
+// conflict resolved to the PR's version undoes a base change) gets its block of the full PR diff.
+function changedSinceApproval(rawText, approvedText, fullText) {
+    const raw = parseDiff(rawText)
     const before = changeSignatures(approvedText)
     const after = changeSignatures(fullText)
-    return new Set([...rawRound.keys()].filter((path) => before.get(path) !== after.get(path)))
+    const differs = (path) => before.get(path) !== after.get(path)
+    const since = new Set([...raw.keys()].filter(differs))
+    const undone = new Set([...after.keys()].filter((path) => !raw.has(path) && differs(path)))
+    return filterDiffText(rawText, since) + filterDiffText(fullText, undone)
 }
 
 // The line of the first confirming verdict that gives one; verifiers find moved code from the evidence.
@@ -340,11 +346,12 @@ export async function runReview(ctx) {
     const base = enforce ? await approvalBase(ctx, pr, reviews, head, permissionOf) : {}
     if (base.ignored) ctx.log(`${base.ignored.login}'s approval of ${base.ignored.sha} does not count: ${base.ignored.why}`)
     const { text: rawText, incremental } = base.since ? { text: base.text, incremental: true } : await roundDiffText(ctx, previous, head, fullText)
-    const rawRound = parseDiff(rawText)
-    const split = splitRoundLines(rawRound, full)
-    const { prAdded, baseAdded } = split
-    const keep = base.since ? changedSinceApproval(rawRound, base.approvedText, fullText) : split.keep
-    const roundText = filterDiffText(rawText, keep)
+    const split = splitRoundLines(parseDiff(rawText), full)
+    const { prAdded } = split
+    // Since an approval, every line of a reviewed file counts: a line put back to its base text is not
+    // an added line of the PR diff, but it is the change to review.
+    const baseAdded = base.since ? new Map() : split.baseAdded
+    const roundText = base.since ? changedSinceApproval(rawText, base.approvedText, fullText) : filterDiffText(rawText, split.keep)
     const roundDiff = parseDiff(roundText)
     const since = base.since ? { ...base.since, empty: roundDiff.size === 0 } : null
     if (since) {
