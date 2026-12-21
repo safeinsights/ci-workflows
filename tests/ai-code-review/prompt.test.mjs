@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { FOCUS, fill, finderFocus } from '../../ai-code-review/prompt.mjs'
+import { changesScope, FOCUS, fill, finderFocus } from '../../ai-code-review/prompt.mjs'
 
 const read = (path) => readFileSync(new URL(`../../ai-code-review/${path}`, import.meta.url), 'utf8')
 
@@ -30,8 +30,18 @@ describe('finderFocus', () => {
 describe('templates', () => {
     it('use only the documented keys', () => {
         const keys = (text) => [...new Set([...text.matchAll(/\{\{([A-Z_]+)\}\}/g)].map((m) => m[1]))].sort()
-        assert.deepEqual(keys(read('prompts/finder.md')), ['DESCRIPTION', 'DIFF_PATH', 'FOCUS', 'PR', 'REPO', 'RULES', 'TITLE'])
-        assert.deepEqual(keys(read('prompts/verifier.md')), ['DIFF_PATH', 'FINDINGS', 'PR', 'REPO', 'RULES'])
+        assert.deepEqual(keys(read('prompts/finder.md')), ['DESCRIPTION', 'FOCUS', 'PR', 'REPO', 'RULES', 'SCOPE', 'TITLE'])
+        assert.deepEqual(keys(read('prompts/verifier.md')), ['FINDINGS', 'PR', 'REPO', 'RULES', 'SCOPE'])
+    })
+})
+
+describe('changesScope', () => {
+    it('names the diff, or the PR change at both commits after an approval', () => {
+        assert.equal(changesScope('/tmp/r.diff', null, 'Review'), 'The changes to review are the unified diff in /tmp/r.diff.')
+        const since = changesScope('/tmp/s.diff', { login: 'ann', sha: 'abc' }, 'Check')
+        assert.match(since, /approved an earlier commit \(abc\)/)
+        assert.match(since, /Check only how the change at the head differs from the approved change\./)
+        assert.match(since, /Code that is in neither change comes from the base branch/)
     })
 })
 

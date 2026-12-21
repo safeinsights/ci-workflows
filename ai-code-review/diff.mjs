@@ -149,6 +149,36 @@ export function changeSignatures(text) {
     return out
 }
 
+// The diff text for each path, as git wrote it. A rename block is under its new and its old path.
+export function blocksByPath(text) {
+    const out = new Map()
+    for (const block of blocks(text)) {
+        for (const path of parseDiff(block).keys()) out.set(path, (out.get(path) ?? '') + block)
+    }
+    return out
+}
+
+// The number of added and removed lines that one diff of a path has and the other does not, without
+// line numbers. A moved line has the same lines and counts as 1, so the size rule still sees it.
+export function differingLines(before = '', after = '') {
+    // The --- and +++ header lines come before the first hunk; inside a hunk they are changed lines.
+    const changed = (text) => {
+        const lines = text.split('\n')
+        const first = lines.findIndex((l) => l.startsWith('@@ '))
+        return first === -1 ? [] : lines.slice(first).filter((l) => /^[+-]/.test(l))
+    }
+    const counts = new Map()
+    for (const l of changed(before)) counts.set(l, (counts.get(l) ?? 0) + 1)
+    let added = 0
+    for (const l of changed(after)) {
+        if (counts.get(l) > 0) counts.set(l, counts.get(l) - 1)
+        else added++
+    }
+    const removed = [...counts.values()].reduce((a, b) => a + b, 0)
+    const withoutNumbers = (text) => text.replace(/^@@ .*$/gm, '@@')
+    return Math.max(added + removed, withoutNumbers(before) === withoutNumbers(after) ? 0 : 1)
+}
+
 export function filterDiffText(text, keep) {
     return blocks(text)
         .filter((block) => [...parseDiff(block).keys()].some((p) => keep.has(p)))

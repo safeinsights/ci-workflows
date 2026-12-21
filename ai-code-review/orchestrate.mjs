@@ -1,13 +1,13 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { autoPass, nextStepLine, verdictLine, verdictSummary } from './autopass.mjs'
-import { changeSignatures, diffFiles, filterDiffText, parseDiff } from './diff.mjs'
+import { autoPass, nextStepLine, short, verdictLine, verdictSummary } from './autopass.mjs'
+import { blocksByPath, changeSignatures, differingLines, diffFiles, filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { approvalStands, botApprovals, canWrite, decide, earlierApprovals, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
 import { loadGuide } from './guide.mjs'
 import { judgeScope, riskSection, runJudges, skippedJudgement } from './judge.mjs'
 import { membershipProblem } from './membership.mjs'
 import { buildReview, openEntry, withoutInline } from './payload.mjs'
-import { fill, finderFocus } from './prompt.mjs'
+import { changesScope, fill, finderFocus } from './prompt.mjs'
 import { withRetry } from './retry.mjs'
 import { changedRuleFiles, collectRules, renderRules } from './rules.mjs'
 import { loadSettings } from './settings.mjs'
@@ -80,20 +80,39 @@ async function approvalBase(ctx, pr, reviews, head, permissionOf) {
     return ignored ? { ignored } : {}
 }
 
-// The diff of the paths whose change by the PR differs between the approved commit and the head. A path that only
+// The paths whose change by the PR differs between the approved commit and the head. A path that only
 // a merge of the base branch changed has the same PR change at both, so the approval covers it. A
 // deletion, a revert to the base text, or a file the PR adds and then deletes changes the PR change,
-// so it is reviewed: an added line alone does not show these. The text is the diff since the approval
-// for those paths. A path that is the same at both commits but whose PR change still differs (a merge
-// conflict resolved to the PR's version undoes a base change) gets its block of the full PR diff.
-function changedSinceApproval(rawText, approvedText, fullText) {
+// so it is reviewed: an added line alone does not show these. A path that is the same at both commits
+// but whose PR change still differs (a merge conflict resolved to the PR's version undoes a base
+// change) is reviewed too.
+//
+// text is a unified diff of those paths, for the path rules. view is what the models read: the PR's
+// change to each path at both commits. The diff between the commits is not shown, because in a file
+// that a merge changed, the base branch's lines show in it as additions of the PR.
+function changedSinceApproval(rawText, approvedText, fullText, since, head) {
     const raw = parseDiff(rawText)
     const before = changeSignatures(approvedText)
     const after = changeSignatures(fullText)
     const differs = (path) => before.get(path) !== after.get(path)
-    const since = new Set([...raw.keys()].filter(differs))
+    const changed = new Set([...raw.keys()].filter(differs))
     const undone = new Set([...after.keys()].filter((path) => !raw.has(path) && differs(path)))
-    return filterDiffText(rawText, since) + filterDiffText(fullText, undone)
+    const paths = [...changed, ...undone]
+    const approvedBlocks = blocksByPath(approvedText)
+    const headBlocks = blocksByPath(fullText)
+    const lines = new Map(paths.map((path) => [path, differingLines(approvedBlocks.get(path), headBlocks.get(path))]))
+    const view = paths
+        .map((path) =>
+            [
+                `=== ${path}`,
+                `--- The pull request's change to this file at the approved commit ${short(since.sha)} (approved):`,
+                approvedBlocks.get(path) ?? '(The pull request did not change this file at that commit.)\n',
+                `--- The pull request's change to this file at the head ${short(head)}:`,
+                headBlocks.get(path) ?? '(The pull request no longer changes this file.)\n',
+            ].join('\n'),
+        )
+        .join('\n')
+    return { text: filterDiffText(rawText, changed) + filterDiffText(fullText, undone), view, lines }
 }
 
 // The line of the first confirming verdict that gives one; verifiers find moved code from the evidence.
@@ -213,11 +232,11 @@ async function judgeRound(ctx, pr, { judgeText, since, rules, open, ruleChanges 
 // does not repair. With that guide, medium passes only when the repo sets it.
 const defaultAutoPassImpact = (guide) => (guide === 'default' ? 'medium' : 'low')
 
-async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement, since, judgeText }) {
+async function gateRound(ctx, pr, settings, { findersFailed, open, ruleChanges, judgement, since, deltaFiles }) {
     // These lists describe the PR as it is now. Files first, then commits: if the last commit is still
     // the reviewed head, no push came before either read. After an earlier approval, the path and
     // size rules apply to the changes since it; the commit rules still apply to every commit.
-    const files = since ? diffFiles(judgeText) : await ctx.github.pullFiles(pr.number)
+    const files = since ? deltaFiles : await ctx.github.pullFiles(pr.number)
     const pull = since ? { ...pr, changed_files: files.length } : pr
     const commits = await ctx.github.pullCommits(pr.number)
     const listedHead = commits.at(-1)?.sha
@@ -351,9 +370,12 @@ export async function runReview(ctx) {
     // Since an approval, every line of a reviewed file counts: a line put back to its base text is not
     // an added line of the PR diff, but it is the change to review.
     const baseAdded = base.since ? new Map() : split.baseAdded
-    const roundText = base.since ? changedSinceApproval(rawText, base.approvedText, fullText) : filterDiffText(rawText, split.keep)
+    const delta = base.since ? changedSinceApproval(rawText, base.approvedText, fullText, base.since, head) : null
+    const roundText = delta ? delta.text : filterDiffText(rawText, split.keep)
     const roundDiff = parseDiff(roundText)
     const since = base.since ? { ...base.since, empty: roundDiff.size === 0 } : null
+    // What the models read: the PR's change at both commits after an approval, else the round diff.
+    const promptText = delta ? delta.view : roundText
     if (since) {
         // The rule files that govern the changes since the approval; the approved code had its review.
         const scope = [...roundDiff.keys()]
@@ -369,11 +391,11 @@ export async function runReview(ctx) {
     let findersFailed = 0
 
     if (roundDiff.size > 0 || stillOpen.length) {
-        const diffPath = await ctx.writeTemp('round.diff', roundText)
-        const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules) }
+        const diffPath = await ctx.writeTemp(since ? 'since-approval.diff' : 'round.diff', promptText)
+        const shared = { PR: pr.number, REPO: ctx.repo, DIFF_PATH: diffPath, RULES: renderRules(rules), SCOPE: changesScope(diffPath, since, 'Check') }
         let fresh = []
         if (roundDiff.size > 0) {
-            const values = { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '' }
+            const values = { ...shared, TITLE: pr.title ?? '', DESCRIPTION: pr.body ?? '', SCOPE: changesScope(diffPath, since, 'Review') }
             const found = await runFinders(ctx, config, values, notes, full)
             finderRuns = found.runs
             findersFailed = found.failed
@@ -410,10 +432,13 @@ export async function runReview(ctx) {
     }
     // buildReview gives the open list that the judge and the gate need; the risk lines are added after.
     const { open } = buildReview(reviewInput)
-    const judgeText = since ? roundText : fullText
+    const judgeText = since ? promptText : fullText
+    // After an approval the path rules read the changed files, and the size rule counts only the lines
+    // whose PR change differs: a merged file's base lines are not changes of the PR.
+    const deltaFiles = delta ? diffFiles(roundText).map((f) => ({ ...f, additions: delta.lines.get(f.filename) ?? 0, deletions: 0 })) : null
     const verdict =
         enforce || ctx.judge
-            ? await verdictRound(ctx, pr, settings, { judgeText, since, rules, findersFailed, open, ruleChanges })
+            ? await verdictRound(ctx, pr, settings, { judgeText, since, deltaFiles, rules, findersFailed, open, ruleChanges })
             : { judgement: null, gate: null }
     const { judgement } = verdict
     const gate = enforce && verdict.gate.ok ? await recheckBeforeApproval(ctx, pr, permissionOf, verdict.gate, since) : verdict.gate

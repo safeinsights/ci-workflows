@@ -440,9 +440,11 @@ change to it (its hunks, without line numbers) differs between the approved comm
 So a deletion, a moved line, a line put back to its base text, or a file that the PR adds and then
 deletes is reviewed, and a file that only a merge of the base branch changed is not. A merge
 conflict that the author resolves to the PR's version undoes a base change; that file is reviewed
-from the full PR diff. The rules
-above then apply to those files: no open Important or Pre-existing finding, no `high` vote, no
-protected path, and the size limit. If they pass, the bot approves the PR, so a small change that a
+too. For each of those files, the finders, verifiers and judges get the PR's change at the approved
+commit and at the head, and review only the difference. They do not get the diff between the two
+commits, because in a file that a merge changed, the base branch's lines show in it as additions.
+The rules above then apply to those files: no open Important or Pre-existing finding, no `high`
+vote, no protected path, and the size limit, which counts only the lines whose PR change differs. If they pass, the bot approves the PR, so a small change that a
 reviewer asked for (for example a test) needs no new approval. If no file counts, the check passes
 with no AI review. The approved commit must still be in the history of the PR: after a rebase or a
 force-push, the check tries the next older approval that still stands, and if there is none, a

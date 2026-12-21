@@ -76,7 +76,7 @@ describe('runJudges', () => {
 describe('judgeScope', () => {
     it('says what the judges rate: the whole PR, or the changes since an approval', () => {
         assert.equal(judgeScope('/tmp/full.diff', null), 'The complete changes of the pull request are the unified diff in /tmp/full.diff.')
-        assert.match(judgeScope('/tmp/s.diff', { login: 'ann', sha: 'abc' }), /approved an earlier commit \(abc\).*Judge only the changes since that commit, which are the unified diff in \/tmp\/s\.diff\./)
+        assert.match(judgeScope('/tmp/s.diff', { login: 'ann', sha: 'abc' }), /approved an earlier commit \(abc\).*Judge only how the change at the head differs from the approved change\./)
     })
 })
 
