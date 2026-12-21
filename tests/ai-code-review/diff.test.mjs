@@ -142,13 +142,25 @@ describe('blocksByPath and differingLines', () => {
         assert.equal(byPath.get('old/REVIEW.md'), RENAME)
     })
 
-    it('counts the changed lines that only one diff has, and a move as 1', () => {
+    it('counts the changed lines that only one diff has, and a move as 1 deletion', () => {
         const a = '@@ -1 +1 @@\n a\n+x\n+y\n'
-        assert.equal(differingLines(a, '@@ -9 +9 @@\n a\n+x\n+y\n'), 0)
-        assert.equal(differingLines(a, '@@ -1 +1 @@\n a\n+x\n+z\n'), 2)
-        assert.equal(differingLines(a, '@@ -1 +1 @@\n b\n+x\n+y\n'), 1)
+        assert.deepEqual(differingLines(a, '@@ -9 +9 @@\n a\n+x\n+y\n'), { additions: 0, deletions: 0 })
+        assert.deepEqual(differingLines(a, '@@ -1 +1 @@\n a\n+x\n+z\n'), { additions: 1, deletions: 1 })
+        assert.deepEqual(differingLines(a, '@@ -1 +1 @@\n b\n+x\n+y\n'), { additions: 0, deletions: 1 })
         // The removed line that looks like a header is inside a hunk, so it counts.
-        assert.equal(differingLines(undefined, MODIFY), 5)
+        assert.deepEqual(differingLines(undefined, MODIFY), { additions: 3, deletions: 2 })
+    })
+
+    it('never counts a removed line as an added one', () => {
+        // The PR now deletes two test lines; before, it did not touch the file.
+        assert.deepEqual(differingLines(undefined, '@@ -1,2 +0,0 @@\n-it(a)\n-it(b)\n'), { additions: 0, deletions: 2 })
+        // The PR added two test lines and no longer does.
+        assert.deepEqual(differingLines('@@ -0,0 +1,2 @@\n+it(a)\n+it(b)\n', undefined), { additions: 0, deletions: 2 })
+    })
+
+    it('ignores the paths in the headers, so a pure rename counts as 0', () => {
+        const at = (path) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n a\n+x\n`
+        assert.deepEqual(differingLines(at('src/a.ts'), at('src/b.ts')), { additions: 0, deletions: 0 })
     })
 })
 

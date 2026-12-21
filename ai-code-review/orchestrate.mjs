@@ -94,19 +94,32 @@ function changedSinceApproval(rawText, approvedText, fullText, since, head) {
     const raw = parseDiff(rawText)
     const before = changeSignatures(approvedText)
     const after = changeSignatures(fullText)
-    const differs = (path) => before.get(path) !== after.get(path)
-    const changed = new Set([...raw.keys()].filter(differs))
-    const undone = new Set([...after.keys()].filter((path) => !raw.has(path) && differs(path)))
-    const paths = [...changed, ...undone]
     const approvedBlocks = blocksByPath(approvedText)
     const headBlocks = blocksByPath(fullText)
-    const lines = new Map(paths.map((path) => [path, differingLines(approvedBlocks.get(path), headBlocks.get(path))]))
+    // A rename since the approval, by the PR or by a merge: the new path's change is compared with the
+    // approved change of the old path, and the old path is shown and counted under the new one. Both
+    // paths stay in the path rules.
+    // A rename of a file that the PR changes at neither commit came from the base branch.
+    const renamed = new Map(diffFiles(rawText).flatMap((f) => (f.previous_filename ? [[f.filename, f.previous_filename]] : [])))
+    const newPath = new Map([...renamed].map(([to, from]) => [from, to]))
+    const sources = new Set(newPath.keys())
+    const approvedOf = (path) => approvedBlocks.get(path) ?? approvedBlocks.get(renamed.get(path))
+    const touched = (path) => headBlocks.has(path) || approvedOf(path) !== undefined
+    const differs = (path) => {
+        if (renamed.has(path)) return touched(path)
+        if (sources.has(path)) return touched(newPath.get(path))
+        return before.get(path) !== after.get(path)
+    }
+    const changed = new Set([...raw.keys()].filter(differs))
+    const undone = new Set([...after.keys()].filter((path) => !raw.has(path) && differs(path)))
+    const paths = [...changed, ...undone].filter((path) => !sources.has(path))
+    const lines = new Map(paths.map((path) => [path, differingLines(approvedOf(path), headBlocks.get(path))]))
     const view = paths
         .map((path) =>
             [
-                `=== ${path}`,
+                `=== ${path}${renamed.has(path) ? ` (renamed from ${renamed.get(path)} since the approved commit)` : ''}`,
                 `--- The pull request's change to this file at the approved commit ${short(since.sha)} (approved):`,
-                approvedBlocks.get(path) ?? '(The pull request did not change this file at that commit.)\n',
+                approvedOf(path) ?? '(The pull request did not change this file at that commit.)\n',
                 `--- The pull request's change to this file at the head ${short(head)}:`,
                 headBlocks.get(path) ?? '(The pull request no longer changes this file.)\n',
             ].join('\n'),
@@ -435,7 +448,10 @@ export async function runReview(ctx) {
     const judgeText = since ? promptText : fullText
     // After an approval the path rules read the changed files, and the size rule counts only the lines
     // whose PR change differs: a merged file's base lines are not changes of the PR.
-    const deltaFiles = delta ? diffFiles(roundText).map((f) => ({ ...f, additions: delta.lines.get(f.filename) ?? 0, deletions: 0 })) : null
+    // A file with no count of its own keeps the line counts of the diff, so none counts as 0.
+    const deltaFiles = delta
+        ? diffFiles(roundText).map((f) => ({ ...f, ...(delta.lines.get(f.filename) ?? delta.lines.get(f.previous_filename) ?? {}) }))
+        : null
     const verdict =
         enforce || ctx.judge
             ? await verdictRound(ctx, pr, settings, { judgeText, since, deltaFiles, rules, findersFailed, open, ruleChanges })
