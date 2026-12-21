@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { autoPass, changedPaths, verdictLine, verdictSummary } from '../../ai-code-review/autopass.mjs'
+import { autoPass, changedPaths, nextStepLine, verdictLine, verdictSummary } from '../../ai-code-review/autopass.mjs'
 import { parseSettings } from '../../ai-code-review/settings.mjs'
 
 const pull = { changed_files: 1, base: { ref: 'main', repo: { default_branch: 'main' } } }
@@ -105,6 +105,16 @@ describe('verdictLine', () => {
         )
         assert.equal(verdictLine({ ok: false, error: 'The verdict is not available: HTTP 502' }, 'enforce'), 'Needs a person. The verdict is not available: HTTP 502')
     })
+    it('asks for changes, not a person, when a push can repair the rule', () => {
+        const findings = autoPass({ ...facts, openImportant: 1 })
+        assert.equal(verdictLine(findings, 'enforce'), 'Needs changes: rule 7. 1 Important and 0 Pre-existing finding(s) are open.')
+        assert.equal(
+            nextStepLine(findings),
+            'Fix the problems and push. The review runs again on the push. Or a person must approve the head commit, then re-run this check.',
+        )
+        assert.equal(nextStepLine(autoPass({ ...facts, impact: 'high' })), 'A person must approve the head commit, then re-run this check.')
+    })
+
     it('names the earlier approval', () => {
         const since = { login: 'ann', sha: '2'.repeat(40) }
         assert.equal(
@@ -169,13 +179,32 @@ describe('verdictSummary', () => {
         })
     })
 
-    it('names what the author can do when a push can repair the rule', () => {
-        const findings = verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'enforce')
-        assert.equal(findings.lines[1], `**Next step:** Correct the findings and push, or ${approval}`)
+    it('asks the author for changes when a push can repair the rule, with approval as the way around', () => {
+        const findings = verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'enforce', { head: '3'.repeat(40) })
+        assert.deepEqual(findings, {
+            title: 'changes needed',
+            lines: [
+                '**Why:** The review found 1 Important problem. See the findings below.',
+                '**Next step:** Fix the problems and push. The review runs again on the push. If a finding is wrong, a reviewer with write access can approve the latest commit (3333333) and re-run this check.',
+            ],
+            rule: 7,
+        })
+        const both = verdictSummary(autoPass({ ...facts, openImportant: 2, openPreExisting: 1 }), 'enforce')
+        assert.equal(both.lines[0], '**Why:** The review found 2 Important problems and 1 Pre-existing problem. See the findings below.')
         const noTests = verdictSummary(autoPass({ ...facts, impact: 'medium', maxAutoPassImpact: 'medium', testPaths: ['**/*.test.*'] }), 'enforce')
-        assert.equal(noTests.lines[1], `**Next step:** Add tests and push, or ${approval}`)
+        assert.equal(noTests.title, 'changes needed')
+        assert.match(noTests.lines[1], /^\*\*Next step:\*\* Add tests and push\. The review runs again on the push\. If the change needs no tests, a reviewer/)
         // A finder that failed found nothing to correct.
-        assert.equal(verdictSummary(autoPass({ ...facts, findersFailed: 1 }), 'enforce').lines[1], `**Next step:** A${approval.slice(1)}`)
+        const failed = verdictSummary(autoPass({ ...facts, findersFailed: 1 }), 'enforce')
+        assert.equal(failed.title, 'a person must approve this PR')
+        assert.equal(failed.lines[1], `**Next step:** A${approval.slice(1)}`)
+    })
+
+    it('says that the changes since an approval need more work, when a push can repair them', () => {
+        const since = { login: 'ann', sha: '2'.repeat(40) }
+        const s = verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'enforce', { since })
+        assert.equal(s.lines[0], '**Why:** ann approved commit 2222222, but the changes since then need more work. The review found 1 Important problem. See the findings below.')
+        assert.equal(verdictSummary(autoPass({ ...facts, openImportant: 1 }), 'observe').title, 'would need changes')
     })
 
     it('gives an error as the reason, with no rule', () => {

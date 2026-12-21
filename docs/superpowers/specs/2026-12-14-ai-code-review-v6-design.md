@@ -61,8 +61,8 @@ The mode is `observe` only when the run has both signs of `workflow_call`: the `
 `MODE=enforce` or `MODE=observe`.
 
 In `observe` the caller is in the PR's repo, so a PR can change it. The check is advisory, as in v5.
-The review body says what `enforce` would do: its heading is `AI review: would be approved` or
-`AI review: would need a person`, with the reason.
+The review body says what `enforce` would do: its heading is `AI review: would be approved`,
+`AI review: would need changes` or `AI review: would need a person`, with the reason.
 
 In `enforce` the workflow runs from its own `on: pull_request` trigger. A ruleset ignores `types`
 and starts the workflow only for `opened`, `synchronize` and `reopened`, so no run starts when a
@@ -135,7 +135,9 @@ A rule file that a root rule file imports with `@` is a rule file too. If a rule
 is in a symlinked folder, the file that the symlinks lead to and each symlink on the way are rule
 files too. This is also true when the PR deletes that file, so the rule file's link is dangling.
 
-The review body starts with the result (since v6.2.0): the heading `AI review: approved` or
+The review body starts with the result (since v6.2.0): the heading `AI review: approved`,
+`AI review: changes needed` (open findings, or a medium-risk PR with no tests: the author fixes
+them and pushes, and a person's approval is the way around a wrong finding) or
 `AI review: a person must approve this PR`, then the reason and the next step. The findings come
 next, then the judged impact, the reach (at most 5 items, as a list) and the reasons (at most 800
 characters, in a collapsed section), so that a person can audit each merge. A small footer gives

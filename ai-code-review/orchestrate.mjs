@@ -1,5 +1,5 @@
 // The review stages. GitHub, Codex and file access come in through ctx so that tests can fake them.
-import { autoPass, verdictLine, verdictSummary } from './autopass.mjs'
+import { autoPass, nextStepLine, verdictLine, verdictSummary } from './autopass.mjs'
 import { diffFiles, filterDiffText, parseDiff } from './diff.mjs'
 import { absorbOpen, capNits, dropRepeats, mergeDuplicates, sortBySeverity, tallyVotes, validFinding } from './findings.mjs'
 import { botApprovals, canWrite, decide, earlierApproval, hasHumanApproval, importantCount, latestMarker } from './gate.mjs'
@@ -245,7 +245,7 @@ function enforceResult(approved, gate, body, since) {
         if (since) return { pass: true, reasons: [`${verdictLine(gate, 'enforce', { since })} No blocking findings.`], body }
         return { pass: true, reasons: [`Passes without a person: ${gate.impact} impact, no blocking findings.`], body }
     }
-    const reason = `${verdictLine(gate, 'enforce', { since })} A person must approve the head commit, then re-run this check.`
+    const reason = `${verdictLine(gate, 'enforce', { since })} ${nextStepLine(gate)}`
     return { pass: false, reasons: [reason], body }
 }
 
