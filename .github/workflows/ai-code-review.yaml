@@ -167,7 +167,7 @@ jobs:
         run: echo "AWS_SESSION_NAME=ai-code-review-${REPO_NAME:0:42}-$PR" >> "$GITHUB_ENV"
 
       # Review events only decide pass or fail from the last review, so they need no AWS credentials.
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         if: steps.approval.outputs.approved != 'true' && steps.eligible.outputs.skip != 'true' && github.event_name == 'pull_request'
         with:
           role-to-assume: arn:aws:iam::432772479668:role/github-code-review-bedrock-role
